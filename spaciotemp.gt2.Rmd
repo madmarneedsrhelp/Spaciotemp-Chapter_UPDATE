@@ -3,13 +3,15 @@ title: "spaciotemp.git2"
 output: html_document
 date: "2026-11-24"
 ---
+#NOTE ~ NEED TO DO NUTRIENT RESULTS AT THE END ~ FOR EACH EXPERIMENT + PCA RESULTS AS WELL 
 
 Space & Time 
-
 (1) PCA plot for compositional data
 (2) Diversity stats for Internal/External Mat samples
 (3) Diversity stats for Diel 
 (4) Diversity stats for Seasonal 
+
+
 
 ```{r}
 getwd()
@@ -1087,3 +1089,432 @@ ggsave("ie_alpha_diversity_fig.pdf", ie_alpha_fig, width = 10, height = 6)
 
 ~ DIEL ALPHA MODELS
 
+```{r}
+# ---- check the design ----
+table(sd.di$Diel_Time)                         # 5 per time point
+table(sd.di$Month_Year)                        # all July_2024
+
+View(sd.di)
+```
+0 1 2 3 4 5 6 
+5 5 5 5 5 5 5 
+
+
+```{r}
+
+library(phyloseq); library(tidyverse); library(vegan)
+
+# ---- helper: four alpha metrics ----
+alpha_df <- function(ps) {
+  a <- estimate_richness(ps, measures = c("Observed", "Shannon", "InvSimpson"))
+  a$Evenness <- a$Shannon / log(a$Observed)          # Pielou's evenness
+  a$Sample <- sample_names(ps)
+  a
+}
+
+di_depth <- min(sample_sums(di.ps)); di_depth
+
+# ---- 1. unrarefied ----
+di_alpha_unrare <- alpha_df(di.ps)
+
+# ---- 2. single-draw rarefied ----
+di.rare <- rarefy_even_depth(di.ps, sample.size = di_depth, rngseed = 100,
+                             replace = FALSE, verbose = FALSE)
+di_alpha_rare1 <- alpha_df(di.rare)
+
+# ---- 3. 100-draw averaged rarefied ----
+di_alpha_rare100 <- map_dfr(1:100, function(i) {
+  alpha_df(rarefy_even_depth(di.ps, sample.size = di_depth, rngseed = i,
+                             replace = FALSE, verbose = FALSE))
+}) |>
+  group_by(Sample) |>
+  summarise(across(c(Observed, Shannon, InvSimpson, Evenness), mean), .groups = "drop")
+
+# ---- add metadata + depth ----
+di_meta <- data.frame(sample_data(di.ps)) |>
+  mutate(Sample = rownames(data.frame(sample_data(di.ps))),
+         Depth  = sample_sums(di.ps)) |>
+  select(Sample, Diel_Time, Depth)
+
+di_alpha <- list(unrarefied   = di_alpha_unrare,
+                 rarefied_1   = di_alpha_rare1,
+                 rarefied_100 = di_alpha_rare100) |>
+  map(~ left_join(.x, di_meta, by = "Sample"))
+
+# ---- one-way ANOVA for every metric x data set ----
+metrics <- c("Observed", "Shannon", "InvSimpson", "Evenness")
+
+run_alpha_di <- function(df) {
+  map_dfr(metrics, function(m) {
+    mod <- lm(as.formula(paste(m, "~ Diel_Time")), data = df)
+    a   <- as.data.frame(anova(mod))[1, ]
+    data.frame(metric = m, term = rownames(a),
+               F = round(a$`F value`, 2), df_den = df.residual(mod),
+               p = round(a$`Pr(>F)`, 4),
+               shapiro_p = round(shapiro.test(resid(mod))$p.value, 3))
+  })
+}
+
+di_alpha_results <- map_dfr(di_alpha, run_alpha_di, .id = "dataset")
+di_alpha_results
+```
+
+```{r}
+di_alpha_unrare  <- di_alpha$unrarefied
+di_alpha_rare1   <- di_alpha$rarefied_1
+di_alpha_rare100 <- di_alpha$rarefied_100
+di_alpha_unrare  <- di_alpha$unrarefied   |> rename(OrigDepth = Depth)
+di_alpha_rare1   <- di_alpha$rarefied_1   |> rename(OrigDepth = Depth) |> mutate(RareDepth = di_depth)
+di_alpha_rare100 <- di_alpha$rarefied_100 |> rename(OrigDepth = Depth) |> mutate(RareDepth = di_depth)
+```
+
+```{r}
+View(di_alpha_unrare)
+View(di_alpha_rare1)
+View(di_alpha_rare100)
+```
+
+~ DIEL ALPHA MODELS
+
+*1 predictor variables (DIEL TIME) ~ all samples independent, 5 for each time period
+*one way anovas
+
+UNRARE (check for 4 metrics)
+```{r}
+di_alpha_unrare$Diel_Time <- as.factor(di_alpha_unrare$Diel_Time)
+#one-way ANOVA – UNRAREFIED
+anova.di.unrare <- aov(
+  Shannon ~ Diel_Time,
+  data = di_alpha_unrare
+)
+summary(anova.di.unrare)
+
+# Assumption checks
+qqnorm(residuals(anova.di.unrare))
+qqline(residuals(anova.di.unrare), col = "red")
+shapiro.test(residuals(anova.di.unrare))
+leveneTest(
+  Shannon ~ Diel_Time,
+  data = di_alpha_unrare
+)
+par(mfrow = c(1, 2))
+plot(anova.di.unrare, which = 1)   # residuals vs fitted: look for a funnel shape
+plot(anova.di.unrare, which = 2)   # Q-Q plot
+par(mfrow = c(1, 1))
+
+# effect sizes: share of variance explained by Diel_Time 
+tab <- summary(anova.di.unrare)[[1]]
+tab$eta_sq <- round(tab$`Sum Sq` / sum(tab$`Sum Sq`), 3)
+tab
+```
+
+```{r}
+# Shannon
+anova.sh <- aov(exp(Shannon) ~ Diel_Time, data = di_alpha_unrare)
+summary(anova.sh)
+shapiro.test(residuals(anova.sh)); leveneTest(exp(Shannon) ~ Diel_Time, data = di_alpha_unrare)
+```
+
+
+```{r}
+# Evenness
+anova.ev <- aov(qlogis(Evenness) ~ Diel_Time, data = di_alpha_unrare)
+summary(anova.ev)
+shapiro.test(residuals(anova.ev)); leveneTest(qlogis(Evenness) ~ Diel_Time, data = di_alpha_unrare)
+
+# fallback if Evenness still fails
+#kruskal.test(Evenness ~ Diel_Time, data = di_alpha_unrare)
+```
+UNRARE RESULTS
+
+Observed/ Inv Simpson 
+- assumptions pass
+- no significance
+
+Evenness/ Shannon
+- assumptions did not pass normality 
+- shannon was converted to the effective number of species (exp(H'), Hill number q = 1) to meet model assumptions
+- evenness (Pielou's J) was logit-transformed (log[J / (1 − J)]) to meet model assumptions
+- after conversions, model assumptions passed but no significance for either 
+
+RARE (check for 4 metrics)
+```{r}
+di_alpha_rare1$Diel_Time <- as.factor(di_alpha_rare1$Diel_Time)
+#one-way ANOVA – UNRAREFIED
+anova.di.rare1 <- aov(
+  Shannon ~ Diel_Time,
+  data = di_alpha_rare1
+)
+summary(anova.di.rare1)
+# Assumption checks
+qqnorm(residuals(anova.di.rare1))
+qqline(residuals(anova.di.rare1), col = "red")
+shapiro.test(residuals(anova.di.rare1))
+leveneTest(
+  Shannon ~ Diel_Time,
+  data = di_alpha_rare1
+)
+par(mfrow = c(1, 2))
+plot(anova.di.rare1, which = 1)   # residuals vs fitted: look for a funnel shape
+plot(anova.di.rare1, which = 2)   # Q-Q plot
+par(mfrow = c(1, 1))
+
+# effect sizes: share of variance explained by Diel_Time 
+tab <- summary(anova.di.rare1)[[1]]
+tab$eta_sq <- round(tab$`Sum Sq` / sum(tab$`Sum Sq`), 3)
+tab
+```
+
+```{r}
+# Shannon
+anova.sh2 <- aov(exp(Shannon) ~ Diel_Time, data = di_alpha_rare1)
+summary(anova.sh2)
+shapiro.test(residuals(anova.sh2)); leveneTest(exp(Shannon) ~ Diel_Time, data = di_alpha_rare1)
+```
+
+```{r}
+# Evenness
+anova.ev2 <- aov(qlogis(Evenness) ~ Diel_Time, data = di_alpha_rare1)
+summary(anova.ev2)
+shapiro.test(residuals(anova.ev2)); leveneTest(qlogis(Evenness) ~ Diel_Time, data = di_alpha_rare1)
+
+# fallback if Evenness still fails
+#kruskal.test(Evenness ~ Diel_Time, data = di_alpha_unrare)
+```
+
+RARE1 RESULTS ~ results mirror unrare!
+Observed/ Inv Simpson
+- assumptions pass
+- no significance
+
+Evenness/ Shannon
+- assumptions did not pass normality 
+- shannon was converted to the effective number of species (exp(H'), Hill number q = 1) to meet model assumptions
+- evenness (Pielou's J) was logit-transformed (log[J / (1 − J)]) to meet model assumptions
+- after conversions, model assumptions passed but no significance for either 
+
+RARE 100 (check for 4 metrics)
+```{r}
+di_alpha_rare100$Diel_Time <- as.factor(di_alpha_rare100$Diel_Time)
+#one-way ANOVA – UNRAREFIED
+anova.di.rare100 <- aov(
+  Evenness ~ Diel_Time,
+  data = di_alpha_rare100
+)
+summary(anova.di.rare100)
+# Assumption checks
+qqnorm(residuals(anova.di.rare100))
+qqline(residuals(anova.di.rare100), col = "red")
+shapiro.test(residuals(anova.di.rare100))
+leveneTest(
+  Evenness ~ Diel_Time,
+  data = di_alpha_rare100
+)
+par(mfrow = c(1, 2))
+plot(anova.di.rare100, which = 1)   # residuals vs fitted: look for a funnel shape
+plot(anova.di.rare100, which = 2)   # Q-Q plot
+par(mfrow = c(1, 1))
+
+# effect sizes: share of variance explained by Diel_Time 
+tab <- summary(anova.di.rare100)[[1]]
+tab$eta_sq <- round(tab$`Sum Sq` / sum(tab$`Sum Sq`), 3)
+tab
+```
+
+```{r}
+# Shannon
+anova.sh3 <- aov(exp(Shannon) ~ Diel_Time, data = di_alpha_rare100)
+summary(anova.sh3)
+shapiro.test(residuals(anova.sh3)); leveneTest(exp(Shannon) ~ Diel_Time, data = di_alpha_rare100)
+```
+
+```{r}
+# Evenness
+anova.ev3 <- aov(qlogis(Evenness) ~ Diel_Time, data = di_alpha_rare100)
+summary(anova.ev3)
+shapiro.test(residuals(anova.ev3)); leveneTest(qlogis(Evenness) ~ Diel_Time, data = di_alpha_rare100)
+
+# fallback if Evenness still fails
+kruskal.test(Evenness ~ Diel_Time, data = di_alpha_rare100)
+```
+
+RARE100 RESULTS ~ results mirror unrare & rare1!
+
+Observed/ Inv Simpson
+- assumptions pass
+- no significance
+
+Evenness/ Shannon
+- assumptions did not pass normality 
+- shannon was converted to the effective number of species (exp(H'), Hill number q = 1) to meet model assumptions
+- evenness (Pielou's J) was logit-transformed (log[J / (1 − J)]) to meet model assumptions
+- after conversions, model assumptions passed for shannon but no significance 
+- normality still did not pass for evenness -  so nonparametric kruskal test ran and still no significance found
+
+~~~~
+DIEL ALPHA DIVERSITY CONCLUSIONS (consistent across unrarefied, single-draw rarefied and 100-draw rarefied data)
+
+- No sig alpha diversity results
+- No plots needed for this 
+
+~ SEASONAL ALPHA MODELS
+
+since rarefying loses 7 samples, will need to run 4 models total 
+(1) unrare (all samples)
+(2) unrare - the 7 lost samples
+(3) rare - 1 draw
+(4) rare - 100 draws
+
+what is the spread of data across the months/sites? 
+```{r}
+sm_meta <- data.frame(sample_data(sm.ps))          # swap in your seasonal phyloseq object
+sm_meta$Depth <- sample_sums(sm.ps)
+sm_meta$Kept  <- sm_meta$Depth >= 25000
+
+# counts per Site x Month
+table(sm_meta$Month, sm_meta$Site)                          # unrarefied (all)
+table(sm_meta$Month[sm_meta$Kept], sm_meta$Site[sm_meta$Kept])   # rarefied (25,000)
+
+# which samples drop out
+sm_meta[!sm_meta$Kept, c("Site", "Month", "Depth")]
+```
+ PRE RARE
+  SB TM
+  June_2023      0  5
+  July_2023      0  5
+  October_2023   5  5
+  December_2023  4  5
+  February_2024  5  5
+  April_2024     5  5
+  June_2024      5  5
+  August_2024    5  5
+  July_2025      0  6
+  
+  
+  POST RARE              
+                SB TM
+  June_2023      0  5
+  July_2023      0  3
+  October_2023   5  4
+  December_2023  4  4
+  February_2024  5  3
+  April_2024     5  5
+  June_2024      5  4
+  August_2024    5  5
+  July_2025      0  6
+
+Building alpha diversity model dataframes (4 of them)
+```{r}
+library(phyloseq); library(tidyverse); library(vegan)
+
+# ---- helper: four alpha metrics ----
+alpha_df <- function(ps) {
+  a <- estimate_richness(ps, measures = c("Observed", "Shannon", "InvSimpson"))
+  a$Evenness <- a$Shannon / log(a$Observed)          # Pielou's evenness
+  a$Sample <- sample_names(ps)
+  a
+}
+
+sm_depth <- 25000
+
+# ---- 1. unrarefied, all samples (75) ----
+sm_alpha_unrare <- alpha_df(sm.ps)
+
+# ---- 2. single-draw rarefied (68) ----
+sm.rare <- rarefy_even_depth(sm.ps, sample.size = sm_depth, rngseed = 100,
+                             replace = FALSE, verbose = FALSE)
+sm_alpha_rare1 <- alpha_df(sm.rare)
+
+# ---- 3. 100-draw averaged rarefied (68) ----
+sm_alpha_rare100 <- map_dfr(1:100, function(i) {
+  alpha_df(rarefy_even_depth(sm.ps, sample.size = sm_depth, rngseed = i,
+                             replace = FALSE, verbose = FALSE))
+}) |>
+  group_by(Sample) |>
+  summarise(across(c(Observed, Shannon, InvSimpson, Evenness), mean), .groups = "drop")
+
+# ---- 4. unrarefied, without the 7 low-depth samples (68) ----
+sm_alpha_unrare_matched <- sm_alpha_unrare |>
+  filter(Sample %in% sample_names(sm.rare))
+
+# ---- check sample counts ----
+sapply(list(unrare = sm_alpha_unrare, rare1 = sm_alpha_rare1,
+            rare100 = sm_alpha_rare100, unrare_matched = sm_alpha_unrare_matched), nrow)
+
+# ---- add metadata + depth ----
+month_levels <- c("June_2023", "July_2023", "October_2023", "December_2023",
+                  "February_2024", "April_2024", "June_2024", "August_2024", "July_2025")
+
+sm_meta <- data.frame(sample_data(sm.ps)) |>
+  mutate(Sample     = rownames(data.frame(sample_data(sm.ps))),
+         Depth      = sample_sums(sm.ps),
+         Month_Year = factor(Month, levels = month_levels),
+         Site       = factor(Site)) |>
+  select(Sample, Site, Month, Depth)
+
+sm_alpha <- list(unrarefied         = sm_alpha_unrare,
+                 unrarefied_matched = sm_alpha_unrare_matched,
+                 rarefied_1         = sm_alpha_rare1,
+                 rarefied_100       = sm_alpha_rare100) |>
+  map(~ left_join(.x, sm_meta, by = "Sample"))
+```
+
+need to run
+```{r}
+sm_alpha_unrare         <- sm_alpha$unrarefied
+sm_alpha_unrare_matched <- sm_alpha$unrarefied_matched
+sm_alpha_rare1          <- sm_alpha$rarefied_1
+sm_alpha_rare100        <- sm_alpha$rarefied_100
+sm_alpha_unrare         <- sm_alpha$unrarefied         |> rename(OrigDepth = Depth)
+sm_alpha_unrare_matched <- sm_alpha$unrarefied_matched |> rename(OrigDepth = Depth)
+sm_alpha_rare1          <- sm_alpha$rarefied_1         |> rename(OrigDepth = Depth) |> mutate(RareDepth = sm_depth)
+sm_alpha_rare100        <- sm_alpha$rarefied_100       |> rename(OrigDepth = Depth) |> mutate(RareDepth = sm_depth)
+```
+
+need to run
+```{r}
+View(sm_alpha_unrare)
+View(sm_alpha_unrare_matched)
+View(sm_alpha_rare1)
+View(sm_alpha_rare100)
+```
+
+~ SEASONAL ALPHA MODELS
+
+ PRE RARE
+  SB TM
+  June_2023      0  5
+  July_2023      0  5
+  October_2023   5  5
+  December_2023  4  5
+  February_2024  5  5
+  April_2024     5  5
+  June_2024      5  5
+  August_2024    5  5
+  July_2025      0  6
+  
+  
+  POST RARE              
+                SB TM
+  June_2023      0  5
+  July_2023      0  3
+  October_2023   5  4
+  December_2023  4  4
+  February_2024  5  3
+  April_2024     5  5
+  June_2024      5  4
+  August_2024    5  5
+  July_2025      0  6
+
+*2 predictor variables - SITE AND SAMPLING TIME (MONTH/YEAR)
+- however, an uneven design, since some sampling times don't have SB data 
+- also uneven in the amt of samples between sites 
+- samples are independent (from different mats) no need for mat ID random effect 
+
+- run 2 models?
+  (1) two-way anova with sb x month from  October_2023 - August_2024
+      - the two-way model asks whether the sites differ and whether they change together across the shared months.
+      - Because the Site × Month cells had unequal sample sizes, two-way ANOVAs were fit with Type III sums of squares and sum-to-zero contrasts (car::Anova), so results don't depend on term order. (Each effect is tested after accounting for the other, so a Month effect isn't just a month having more samples from one site.)
+  (2) one- way anova with just month (at the tm site) from June_2023 - July_2025
+      - The TM-only model asks whether TM changes over the full seasonal series (covers a longer window) 
+   
