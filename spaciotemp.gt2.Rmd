@@ -11,6 +11,20 @@ Space & Time
 (3) Diversity stats for Diel 
 (4) Diversity stats for Seasonal 
 
+For methods section:
+```{r}
+reads1 <- sample_sums(sm.ps)
+range(reads1)                                       # min – max
+round(c(mean = mean(reads1), sd = sd(reads1)))       # mean ± SD
+
+reads2 <- sample_sums(di.ps)
+range(reads2)                                       # min – max
+round(c(mean = mean(reads2), sd = sd(reads2)))       # mean ± SD
+
+reads3 <- sample_sums(ie.ps)
+range(reads3)                                       # min – max
+round(c(mean = mean(reads3), sd = sd(reads3)))       # mean ± SD
+```
 
 
 ```{r}
@@ -63,6 +77,12 @@ look(sm.ps.cleaner, "Seasonal")
 Internal/External: (24 samples; 14,135 ASVs, between 39,249 and 177,990 reads/sample)
 Diel: (35 samples; 10,910 ASVs, between 64,854 and 230,257 reads/sample)
 Seasonal: (75 samples; 20,833 ASVs, between 13,402 and 197,095 reads/sample)
+```{r}
+# final ASV and sample counts
+ntaxa(sm.ps); nsamples(sm.ps)
+ntaxa(di.ps); nsamples(di.ps)
+ntaxa(ie.ps); nsamples(ie.ps)
+```
 
 ~
 Internal/External Set Up
@@ -123,6 +143,7 @@ View(samdf.ie)
   TM        6        6
 
 
+
 Summary: 
 - 24 samples
 - 14,135 ASVs (14162 - 27 = 14135) ~ 27 0 asvs across all samples (prune_taxa)
@@ -159,10 +180,6 @@ table(sd.di$Month_Year)                        # all July_2024
 View(sd.di)
 ```
 
-```{r}
- ntaxa(sm.ps) - ntaxa(sm.tm.ps)     # ASVs removed for the TM-only subset
-ntaxa(sm.ps) - ntaxa(sm.both.ps)   # ASVs removed for the two-site subset
-```
 
 - 10,910 ASVs after removing the 97 with zero reads, which matches the expected 11,007 − 97.
 - 7 time points, 0–6. The labels were clean numbers, so they converted to a factor without problems.
@@ -215,6 +232,9 @@ table(sd.sm$Season, sd.sm$Site)
 View(sd.sm)
 ```
 
+```{r}
+View(sd.sm)
+```
 Seasonal: 
 - 75 samples
 - 20,833 ASVs
@@ -485,7 +505,9 @@ summary(sample_sums(sm.ps.cleaner))
    Min. 1st Qu.  Median    Mean 3rd Qu.    Max. 
   13402   34522   48157   63381   78898  197095 
   
-  
+
+
+
 ```{r}
 # ---- rarefaction curve set up ----
 library(phyloseq)
@@ -768,17 +790,18 @@ View(ie_alpha_rare100)
 - A random effect, (1 | MatID), lets each mat have its own baseline (because mats are not independent). 
   - One mat might be richer overall than another, and the model accounts for that.
 
+
 ```{r}
 library(lme4); library(lmerTest); library(car)
 
 # UNRAREFIED 
-lmm.ie.unrare <- lmer(Observed ~ Site * Sample.Type + (1 | MatID), data = ie_alpha_unrare)
+lmm.ie.unrare <- lmer(Shannon ~ Site * Sample.Type + (1 | MatID), data = ie_alpha_unrare)
 anova(lmm.ie.unrare)          # F tests with Satterthwaite df (Site ~1,10; Sample.Type ~1,10)
 
 # Assumption checks
 qqnorm(resid(lmm.ie.unrare)); qqline(resid(lmm.ie.unrare), col = "red")
 shapiro.test(resid(lmm.ie.unrare))
-leveneTest(Observed ~ interaction(Site, Sample.Type), data = ie_alpha_unrare)
+leveneTest(Evenness ~ interaction(Site, Sample.Type), data = ie_alpha_unrare)
 plot(fitted(lmm.ie.unrare), resid(lmm.ie.unrare), xlab = "Fitted", ylab = "Residuals")
 abline(h = 0, lty = 2)
 
@@ -856,13 +879,13 @@ Shannon
 library(lme4); library(lmerTest); library(car)
 
 # RARE ONCE 
-lmm.ie.rare1 <- lmer(Shannon ~ Site * Sample.Type + (1 | MatID), data = ie_alpha_rare1)
+lmm.ie.rare1 <- lmer(Evenness ~ Site * Sample.Type + (1 | MatID), data = ie_alpha_rare1)
 anova(lmm.ie.rare1)          # F tests with Satterthwaite df (Site ~1,10; Sample.Type ~1,10)
 
 # Assumption checks
 qqnorm(resid(lmm.ie.rare1)); qqline(resid(lmm.ie.rare1), col = "red")
 shapiro.test(resid(lmm.ie.rare1))
-leveneTest(Shannon ~ interaction(Site, Sample.Type), data = ie_alpha_rare1)
+leveneTest(Evenness ~ interaction(Site, Sample.Type), data = ie_alpha_rare1)
 plot(fitted(lmm.ie.rare1), resid(lmm.ie.rare1), xlab = "Fitted", ylab = "Residuals")
 abline(h = 0, lty = 2)
 
@@ -925,13 +948,13 @@ Shannon
 library(lme4); library(lmerTest); library(car)
 
 # RARE 100 SUBSAMPLES 
-lmm.ie.rare100 <- lmer(Shannon ~ Site * Sample.Type + (1 | MatID), data = ie_alpha_rare100)
+lmm.ie.rare100 <- lmer(Evenness ~ Site * Sample.Type + (1 | MatID), data = ie_alpha_rare100)
 anova(lmm.ie.rare100)          # F tests with Satterthwaite df (Site ~1,10; Sample.Type ~1,10)
 
 # Assumption checks
 qqnorm(resid(lmm.ie.rare100)); qqline(resid(lmm.ie.rare100), col = "red")
 shapiro.test(resid(lmm.ie.rare100))
-leveneTest(Shannon ~ interaction(Site, Sample.Type), data = ie_alpha_rare100)
+leveneTest(Evenness ~ interaction(Site, Sample.Type), data = ie_alpha_rare100)
 plot(fitted(lmm.ie.rare100), resid(lmm.ie.rare100), xlab = "Fitted", ylab = "Residuals")
 abline(h = 0, lty = 2)
 
@@ -1086,6 +1109,7 @@ ie_alpha_fig
 
 ggsave("ie_alpha_diversity_fig.pdf", ie_alpha_fig, width = 10, height = 6)
 ```
+
 
 ~ DIEL ALPHA MODELS
 
@@ -1351,6 +1375,13 @@ Evenness/ Shannon
 - after conversions, model assumptions passed for shannon but no significance 
 - normality still did not pass for evenness -  so nonparametric kruskal test ran and still no significance found
 
+double check kruskal for all evenness tests (to keep consistent)
+```{r}
+kruskal.test(Evenness ~ Diel_Time, data = di_alpha_unrare)
+kruskal.test(Evenness ~ Diel_Time, data = di_alpha_rare1)
+kruskal.test(Evenness ~ Diel_Time, data = di_alpha_rare100)
+```
+
 ~~~~
 DIEL ALPHA DIVERSITY CONCLUSIONS (consistent across unrarefied, single-draw rarefied and 100-draw rarefied data)
 
@@ -1459,7 +1490,6 @@ sm_alpha <- list(unrarefied         = sm_alpha_unrare,
   map(~ left_join(.x, sm_meta, by = "Sample"))
 ```
 
-need to run
 ```{r}
 sm_alpha_unrare         <- sm_alpha$unrarefied
 sm_alpha_unrare_matched <- sm_alpha$unrarefied_matched
@@ -1471,7 +1501,6 @@ sm_alpha_rare1          <- sm_alpha$rarefied_1         |> rename(OrigDepth = Dep
 sm_alpha_rare100        <- sm_alpha$rarefied_100       |> rename(OrigDepth = Depth) |> mutate(RareDepth = sm_depth)
 ```
 
-need to run
 ```{r}
 View(sm_alpha_unrare)
 View(sm_alpha_unrare_matched)
@@ -1518,3 +1547,1307 @@ View(sm_alpha_rare100)
   (2) one- way anova with just month (at the tm site) from June_2023 - July_2025
       - The TM-only model asks whether TM changes over the full seasonal series (covers a longer window) 
    
+~set up 2 models~
+
+
+```{r}
+library(car)
+
+month_levels <- c("June_2023", "July_2023", "October_2023", "December_2023",
+                  "February_2024", "April_2024", "June_2024", "August_2024", "July_2025")
+two_way_months <- c("October_2023", "December_2023", "February_2024",
+                    "April_2024", "June_2024", "August_2024")
+
+fix_month <- function(df) {
+  df$Month <- factor(df$Month, levels = month_levels)
+  df$Site <- as.factor(df$Site)
+  df$expShannon <- exp(df$Shannon)
+  df$logitEvenness <- qlogis(df$Evenness)   # <- NEW: logit transform for Evenness (0–1 scale)
+  df
+}
+sm_alpha_unrare         <- fix_month(sm_alpha_unrare)
+sm_alpha_unrare_matched <- fix_month(sm_alpha_unrare_matched)
+sm_alpha_rare1          <- fix_month(sm_alpha_rare1)
+sm_alpha_rare100        <- fix_month(sm_alpha_rare100)
+
+# two-way subsets (Oct 2023 – Aug 2024, both sites)
+sm_2w_unrare         <- droplevels(subset(sm_alpha_unrare,         Month %in% two_way_months))
+sm_2w_unrare_matched <- droplevels(subset(sm_alpha_unrare_matched, Month %in% two_way_months))
+sm_2w_rare1          <- droplevels(subset(sm_alpha_rare1,          Month %in% two_way_months))
+sm_2w_rare100        <- droplevels(subset(sm_alpha_rare100,        Month %in% two_way_months))
+
+# TM-only subsets (Jun 2023 – Jul 2025)
+sm_tm_unrare         <- droplevels(subset(sm_alpha_unrare,         Site == "TM"))
+sm_tm_unrare_matched <- droplevels(subset(sm_alpha_unrare_matched, Site == "TM"))
+sm_tm_rare1          <- droplevels(subset(sm_alpha_rare1,          Site == "TM"))
+sm_tm_rare100        <- droplevels(subset(sm_alpha_rare100,        Site == "TM"))
+
+# check cell counts
+table(sm_2w_unrare$Month, sm_2w_unrare$Site)
+table(sm_2w_unrare_matched$Month, sm_2w_unrare_matched$Site)
+table(sm_2w_rare1$Month,  sm_2w_rare1$Site)
+table(sm_2w_rare100$Month,  sm_2w_rare100$Site)
+
+# quick check: logit values should all be finite (no Inf / NA)
+summary(sm_alpha_unrare$logitEvenness)
+
+```
+
+~~~~~
+UNRARE ALL SAMPLES– TWO-WAY Site x Month (check for 4 metrics: Observed, expShannon, InvSimpson, Evenness)
+
+```{r}
+View(sm_2w_unrare)
+```
+
+```{r}
+#two-way ANOVA – UNRAREFIED
+anova.sm2w.unrare <- aov(
+  InvSimpson ~ Site * Month,
+  data = sm_2w_unrare,
+  contrasts = list(Site = "contr.sum", Month = "contr.sum")
+)                                                   #contrasts to account for uneven sampling design
+tab <- Anova(anova.sm2w.unrare, type = 3)
+tab
+# Assumption checks
+qqnorm(residuals(anova.sm2w.unrare))
+qqline(residuals(anova.sm2w.unrare), col = "red")
+shapiro.test(residuals(anova.sm2w.unrare))
+leveneTest(
+  InvSimpson ~ Site * Month,
+  data = sm_2w_unrare
+)
+par(mfrow = c(1, 2))
+plot(anova.sm2w.unrare, which = 1)   # residuals vs fitted: look for a funnel shape
+plot(anova.sm2w.unrare, which = 2)   # Q-Q plot
+par(mfrow = c(1, 1))
+
+# effect sizes (partial eta squared)
+tab$eta_sq <- round(tab$`Sum Sq` / (tab$`Sum Sq` + tab["Residuals", "Sum Sq"]), 3)
+tab
+```
+nonparametric + post hoc tests
+- an aligned rank transform (ART) ANOVA. It ranks the data in a way that keeps Site, Month and Site × Month as separate tests, and it gives you a Type III-style table.
+```{r}
+library(ARTool)
+art.sm2w <- art(Evenness ~ Site * Month, data = sm_2w_unrare)
+anova(art.sm2w)
+art.con(art.sm2w, "Month", adjust = "tukey")
+art.con(art.sm2w, "Site", adjust = "tukey")
+```
+
+ 
+post hoc code!
+```{r}
+library(emmeans)
+emmeans(anova.sm2w.unrare, pairwise ~ Month, adjust = "tukey")
+```
+
+UNRARE ALL SAMPLES – ONE-WAY  Month
+```{r}
+#one-way ANOVA – UNRAREFIED, TM only
+anova.smtm.unrare <- aov(
+  InvSimpson ~ Month,
+  data = sm_tm_unrare
+)
+summary(anova.smtm.unrare)
+# Assumption checks
+qqnorm(residuals(anova.smtm.unrare))
+qqline(residuals(anova.smtm.unrare), col = "red")
+shapiro.test(residuals(anova.smtm.unrare))
+leveneTest(
+  InvSimpson ~ Month,
+  data = sm_tm_unrare
+)
+par(mfrow = c(1, 2))
+plot(anova.smtm.unrare, which = 1)   # residuals vs fitted: look for a funnel shape
+plot(anova.smtm.unrare, which = 2)   # Q-Q plot
+par(mfrow = c(1, 1))
+
+# effect sizes
+tab <- summary(anova.smtm.unrare)[[1]]
+tab$eta_sq <- round(tab$`Sum Sq` / sum(tab$`Sum Sq`), 3)
+tab
+```
+nonparametric one-way *kruskal
+```{r}
+kruskal.test(Evenness ~ Month, data = sm_tm_unrare)
+library(FSA)   # install.packages("FSA") if needed
+dunnTest(Evenness ~ Month, data = sm_tm_unrare, method = "holm")
+```
+
+```{r}
+library(emmeans)
+emmeans(anova.smtm.unrare, pairwise ~ Month, adjust = "tukey")
+```
+
+   
+ UNRARE RESULTS ALL SAMPLES!!!!!!!!!
+ 
+ - OBSERVED~
+  (2-way) - month effect (no interaction & no site effect)
+
+post hoc for observed unrare 2w:
+October_2023 - August_2024     -1463.9 178 47  -8.241  <.0001
+December_2023 - August_2024    -1304.5 183 47  -7.125  <.0001
+February_2024 - August_2024    -1479.9 178 47  -8.331  <.0001
+April_2024 - August_2024       -1391.5 178 47  -7.833  <.0001
+June_2024 - August_2024        -1200.5 178 47  -6.758  <.0001
+
+  (1-way) - month effect 
+  
+post hoc for observed unrare 1w:
+June_2023 - August_2024        -1317.4 243 37  -5.422  0.0001
+July_2023 - August_2024        -1617.4 243 37  -6.657  <.0001
+October_2023 - August_2024     -1654.2 243 37  -6.808  <.0001
+October_2023 - July_2025        -791.3 233 37  -3.402  0.0382
+December_2023 - August_2024    -1614.8 243 37  -6.646  <.0001
+February_2024 - August_2024    -1560.0 243 37  -6.421  <.0001
+April_2024 - August_2024       -1670.6 243 37  -6.876  <.0001
+April_2024 - July_2025          -807.7 233 37  -3.472  0.0321
+June_2024 - August_2024        -1222.4 243 37  -5.031  0.0004
+August_2024 - July_2025          862.9 233 37   3.709  0.0174
+
+
+- EVENNESS~ (non-parametric for both due to normality violations) (2 way = an aligned rank transform (ART) ANOVA; 1 way = kruskal wallis test)
+
+  (2-way)  - both month & site effect, no interaction 
+          
+post hoc for 2way:
+October_2023 - August_2024       23.90 6.58 47   3.632  0.0086
+December_2023 - August_2024      34.27 6.78 47   5.053  0.0001
+April_2024 - August_2024         28.10 6.58 47   4.270  0.0013
+
+SB - TM     -21.5 3.75 47  -5.732  <.0001
+
+  (1-way) - month effect
+post hoc for 1 way:
+December_2023 - July_2025	3.75255358	0.0001750424	0.006301526
+July_2025 - June_2023	-3.75255358	0.0001750424	0.006126484 
+  
+- Shannon (transformed expShannon due to normality + levene test violations)
+  (2-way) - site & month effect, sig interaction *will need to untangle if sensitivity checks confirm
+  
+  (1-way) - month effect
+post hoc for 1way:
+June_2023 - August_2024        -386.58 112 37  -3.446  0.0342
+July_2023 - August_2024        -571.46 112 37  -5.095  0.0003
+October_2023 - August_2024     -592.28 112 37  -5.280  0.0002
+December_2023 - August_2024    -539.05 112 37  -4.806  0.0008
+February_2024 - August_2024    -593.72 112 37  -5.293  0.0002
+April_2024 - August_2024       -598.71 112 37  -5.337  0.0002
+June_2024 - August_2024        -410.28 112 37  -3.658  0.0199
+August_2024 - July_2025         531.80 107 37   4.952  0.0005
+  
+- Inv Simpson
+  (2-way) - site effect, no month effect
+  (1-way) - month effect
+  post hoc for 1way:
+  August_2024 - July_2025         217.33 60.9 37   3.571  0.0249
+  
+
+~~~~~
+UNRARE MATCHED SAMPLES– TWO-WAY Site x Month (check for 4 metrics: Observed, expShannon, InvSimpson, Evenness)
+
+```{r}
+View(sm_2w_unrare_matched)
+```
+
+```{r}
+#two-way ANOVA – UNRAREFIED
+anova.sm2w.unrare_matched <- aov(
+  InvSimpson ~ Site * Month,
+  data = sm_2w_unrare_matched,
+  contrasts = list(Site = "contr.sum", Month = "contr.sum")
+)                                                   #contrasts to account for uneven sampling design
+tab <- Anova(anova.sm2w.unrare_matched, type = 3)
+tab
+# Assumption checks
+qqnorm(residuals(anova.sm2w.unrare_matched))
+qqline(residuals(anova.sm2w.unrare_matched), col = "red")
+shapiro.test(residuals(anova.sm2w.unrare_matched))
+leveneTest(
+  InvSimpson ~ Site * Month,
+  data = sm_2w_unrare_matched
+)
+par(mfrow = c(1, 2))
+plot(anova.sm2w.unrare_matched, which = 1)   # residuals vs fitted: look for a funnel shape
+plot(anova.sm2w.unrare_matched, which = 2)   # Q-Q plot
+par(mfrow = c(1, 1))
+
+# effect sizes (partial eta squared)
+tab$eta_sq <- round(tab$`Sum Sq` / (tab$`Sum Sq` + tab["Residuals", "Sum Sq"]), 3)
+tab
+```
+post hoc code!
+```{r}
+library(emmeans)
+emmeans(anova.sm2w.unrare_matched, pairwise ~ Month, adjust = "tukey")
+```
+
+nonparametric + post hoc tests
+- an aligned rank transform (ART) ANOVA. It ranks the data in a way that keeps Site, Month and Site × Month as separate tests, and it gives you a Type III-style table.
+```{r}
+library(ARTool)
+art.sm2w <- art(Evenness ~ Site * Month, data = sm_2w_unrare_matched )
+anova(art.sm2w)
+#art.con(art.sm2w, "Month", adjust = "tukey")
+#art.con(art.sm2w, "Site", adjust = "tukey")
+```
+
+UNRARE MATCHED SAMPLES– ONE-WAY  Month
+```{r}
+#one-way ANOVA – UNRAREFIED, TM only
+anova.smtm.unrare_matched <- aov(
+  expShannon ~ Month,
+  data = sm_tm_unrare_matched
+)
+summary(anova.smtm.unrare_matched)
+# Assumption checks
+qqnorm(residuals(anova.smtm.unrare_matched))
+qqline(residuals(anova.smtm.unrare_matched), col = "red")
+shapiro.test(residuals(anova.smtm.unrare_matched))
+leveneTest(
+  expShannon ~ Month,
+  data = sm_tm_unrare_matched
+)
+par(mfrow = c(1, 2))
+plot(anova.smtm.unrare_matched, which = 1)   # residuals vs fitted: look for a funnel shape
+plot(anova.smtm.unrare_matched, which = 2)   # Q-Q plot
+par(mfrow = c(1, 1))
+
+# effect sizes
+tab <- summary(anova.smtm.unrare_matched)[[1]]
+tab$eta_sq <- round(tab$`Sum Sq` / sum(tab$`Sum Sq`), 3)
+tab
+```
+
+```{r}
+library(emmeans)
+emm.tm.matched <- emmeans(anova.smtm.unrare_matched, pairwise ~ Month, adjust = "tukey")
+# all pairwise comparisons as a data frame
+con <- as.data.frame(emm.tm.matched$contrasts)
+# only the significant pairs
+subset(con, p.value < 0.05)
+```
+
+nonparametric one-way *kruskal
+```{r}
+kruskal.test(Evenness ~ Month, data = sm_tm_unrare_matched)
+library(FSA)   # install.packages("FSA") if needed
+dunnTest(Evenness ~ Month, data = sm_tm_unrare_matched, method = "holm")
+```
+   
+
+ UNRARE RESULTS MATCHED SAMPLES!!!!!!!!!
+
+ - Observed
+  (2-way) - month effect (no interaction & no site effect)
+post hoc:
+October_2023 - August_2024     -1411.4 164 42  -8.621  <.0001
+December_2023 - August_2024    -1248.1 168 42  -7.409  <.0001
+February_2024 - August_2024    -1300.2 172 42  -7.579  <.0001
+April_2024 - August_2024       -1391.5 159 42  -8.761  <.0001
+June_2024 - August_2024        -1112.4 164 42  -6.795  <.0001
+
+  (1-way) - month effect
+post hoc:
+June_2023 - August_2024	-1317.4000	197.5582	30	-6.668416	7.128329e-06
+July_2023 - August_2024	-1391.8667	228.1205	30	-6.101453	3.348005e-05
+October_2023 - August_2024	-1549.2000	209.5421	30	-7.393264	1.023809e-06
+October_2023 - July_2025	-686.3333	201.6320	30	-3.403892	4.288684e-02
+December_2023 - August_2024	-1501.9500	209.5421	30	-7.167773	1.862396e-06
+February_2024 - August_2024	-1200.5333	228.1205	30	-5.262715	3.367423e-04
+April_2024 - August_2024	-1670.6000	197.5582	30	-8.456244	6.583155e-08
+April_2024 - July_2025	-807.7333	189.1475	30	-4.270388	4.923364e-03
+June_2024 - August_2024	-1046.2000	209.5421	30	-4.992792	7.057643e-04
+August_2024 - July_2025	862.8667	189.1475	30	4.561871	2.269344e-03
+
+- Evenness (non-parametric for both due to normality violations) (2 way = an aligned rank transform (ART) ANOVA; 1 way = kruskal wallis test)
+  (2-way) -  month & site effect & significant interaction 
+  (1-way)  - month effect
+post hoc:
+April_2024 - July_2025	3.2589307	1.118330e-03	0.038023213	
+December_2023 - July_2025	3.3968311	6.817103e-04	0.023859860	
+July_2025 - June_2023	-4.0700424	4.700459e-05	0.001692165	
+
+
+- Shannon (transformed expShannon due to normality + levene test violations)
+  (2-way) - site & month effect, sig interaction 
+  
+  (1-way) - month effect
+post hoc: 
+June_2023 - August_2024	-386.5766	88.66988	30	-4.359729	3.889680e-03
+July_2023 - August_2024	-478.2700	102.38716	30	-4.671191	1.691008e-03
+October_2023 - August_2024	-541.7097	94.04861	30	-5.759890	8.564947e-05
+December_2023 - August_2024	-492.5919	94.04861	30	-5.237631	3.607731e-04
+February_2024 - August_2024	-408.5786	102.38716	30	-3.990526	1.017571e-02
+April_2024 - August_2024	-598.7137	88.66988	30	-6.752165	5.682889e-06
+June_2024 - August_2024	-341.7666	94.04861	30	-3.633936	2.479532e-02
+August_2024 - July_2025	531.7973	84.89495	30	6.264180	2.143481e-05
+  
+- Inv Simpson
+  (2-way) -  site effect, no month effect
+  (1-way) - month effect
+  post hoc: August_2024 - July_2025	217.3341	55.72828	30	3.899888	0.01281328
+  
+
+
+RARE 1 – TWO-WAY Site x Month (check for 4 metrics: Observed, expShannon, InvSimpson, Evenness)
+
+```{r}
+View(sm_2w_rare1)
+```
+
+```{r}
+#two-way ANOVA – RARE 1
+anova.sm2w.rare1 <- aov(
+  Observed ~ Site * Month,
+  data = sm_2w_rare1,
+  contrasts = list(Site = "contr.sum", Month = "contr.sum")
+)                                                   #contrasts to account for uneven sampling design
+tab <- Anova(anova.sm2w.rare1, type = 3)
+tab
+# Assumption checks
+qqnorm(residuals(anova.sm2w.rare1))
+qqline(residuals(anova.sm2w.rare1), col = "red")
+shapiro.test(residuals(anova.sm2w.rare1))
+leveneTest(
+  Observed ~ Site * Month,
+  data = sm_2w_rare1
+)
+par(mfrow = c(1, 2))
+plot(anova.sm2w.rare1, which = 1)   # residuals vs fitted: look for a funnel shape
+plot(anova.sm2w.rare1, which = 2)   # Q-Q plot
+par(mfrow = c(1, 1))
+
+# effect sizes (partial eta squared)
+tab$eta_sq <- round(tab$`Sum Sq` / (tab$`Sum Sq` + tab["Residuals", "Sum Sq"]), 3)
+tab
+```
+post hoc code!
+```{r}
+library(emmeans)
+emmeans(anova.sm2w.rare1, pairwise ~ Month, adjust = "tukey")
+```
+
+nonparametric + post hoc tests (ART ANOVA)
+```{r}
+library(ARTool)
+art.sm2w.rare1 <- art(Evenness ~ Site * Month, data = sm_2w_rare1)
+anova(art.sm2w.rare1)
+#art.con(art.sm2w.rare1, "Month", adjust = "tukey")
+#art.con(art.sm2w.rare1, "Site", adjust = "tukey")
+```
+
+RARE 1 – ONE-WAY Month, TM only
+```{r}
+table(sm_tm_rare1$Month)
+```
+
+```{r}
+#one-way ANOVA – RARE 1, TM only
+anova.smtm.rare1 <- aov(
+  expShannon ~ Month,
+  data = sm_tm_rare1
+)
+summary(anova.smtm.rare1)
+# Assumption checks
+qqnorm(residuals(anova.smtm.rare1))
+qqline(residuals(anova.smtm.rare1), col = "red")
+shapiro.test(residuals(anova.smtm.rare1))
+leveneTest(
+  expShannon ~ Month,
+  data = sm_tm_rare1
+)
+par(mfrow = c(1, 2))
+plot(anova.smtm.rare1, which = 1)   # residuals vs fitted: look for a funnel shape
+plot(anova.smtm.rare1, which = 2)   # Q-Q plot
+par(mfrow = c(1, 1))
+
+# effect sizes
+tab <- summary(anova.smtm.rare1)[[1]]
+tab$eta_sq <- round(tab$`Sum Sq` / sum(tab$`Sum Sq`), 3)
+tab
+```
+
+```{r}
+library(emmeans)
+emm.tm.rare1 <- emmeans(anova.smtm.rare1, pairwise ~ Month, adjust = "tukey")
+# all pairwise comparisons as a data frame
+con <- as.data.frame(emm.tm.rare1$contrasts)
+# only the significant pairs
+subset(con, p.value < 0.05)
+```
+
+nonparametric one-way *kruskal
+```{r}
+kruskal.test(Evenness ~ Month, data = sm_tm_rare1)
+library(FSA)   # install.packages("FSA") if needed
+dunnTest(Evenness ~ Month, data = sm_tm_rare1, method = "holm")
+```
+
+RARE RESULTS 1 DRAW!!!!!!!!
+
+ - Observed
+  (2-way) - site effect, month effect, no sig interaction
+post hoc:
+October_2023 - August_2024     -1151.3 145 42  -7.944  <.0001
+December_2023 - August_2024     -995.4 149 42  -6.675  <.0001
+February_2024 - August_2024    -1058.8 152 42  -6.971  <.0001
+April_2024 - August_2024       -1136.8 141 42  -8.085  <.0001
+June_2024 - August_2024         -878.8 145 42  -6.063  <.0001
+  
+  (1-way) - month effect
+post hoc:
+June_2023 - August_2024	-1071.0000	177.5734	30	-6.031308	4.059090e-05
+July_2023 - August_2024	-1158.6000	205.0441	30	-5.650491	1.157742e-04
+October_2023 - August_2024	-1300.8500	188.3451	30	-6.906738	3.746151e-06
+December_2023 - August_2024	-1258.1000	188.3451	30	-6.679761	6.912590e-06
+February_2024 - August_2024	-988.9333	205.0441	30	-4.823027	1.120916e-03
+April_2024 - August_2024	-1427.4000	177.5734	30	-8.038365	1.905786e-07
+April_2024 - July_2025	-657.1333	170.0136	30	-3.865181	1.398592e-02
+June_2024 - August_2024	-840.1000	188.3451	30	-4.460430	2.976643e-03
+August_2024 - July_2025	770.2667	170.0136	30	4.530618	2.467631e-03
+  
+  
+- Evenness (nonparametric ART & KW)
+  (2-way) - month & site effect, sig interaction (but barely 0.04958105)
+  (1-way) - month effect
+posthoc: 
+April_2024 - July_2025	3.20099416	1.369543e-03	0.046564464
+December_2023 - July_2025	3.29492617	9.844754e-04	0.034456640	
+July_2025 - June_2023	-3.95416926	7.680103e-05	0.002764837	
+
+- Shannon (expShannon transformation)
+  (2-way) - site,  month & interaction sig
+  (1-way) - month
+post hoc: 
+June_2023 - August_2024	-342.4078	85.95116	30	-3.983749	1.035347e-02
+July_2023 - August_2024	-432.6476	99.24785	30	-4.359264	3.894463e-03
+October_2023 - August_2024	-496.1128	91.16497	30	-5.441924	2.056610e-04
+December_2023 - August_2024	-447.6454	91.16497	30	-4.910278	8.840106e-04
+February_2024 - August_2024	-368.7965	99.24785	30	-3.715915	2.028621e-02
+April_2024 - August_2024	-552.2662	85.95116	30	-6.425349	1.380145e-05
+August_2024 - July_2025	500.9421	82.29197	30	6.087375	3.479894e-05
+  
+- Inv Simpson
+  (2-way) - site effect
+  (1-way) - month effect
+post hoc:
+August_2024 - July_2025	215.4253	54.93114	30	3.921733	0.01212374
+
+
+RARE RESULTS 100 DRAW!!!!!!!!
+
+RARE 100 – TWO-WAY Site x Month (check for 3 metrics: Observed, expShannon, InvSimpson; Evenness = ART below)
+
+```{r}
+View(sm_2w_rare100)
+table(sm_2w_rare100$Month, sm_2w_rare100$Site)
+```
+
+```{r}
+#two-way ANOVA – RARE 100
+anova.sm2w.rare100 <- aov(
+  Observed ~ Site * Month,
+  data = sm_2w_rare100,
+  contrasts = list(Site = "contr.sum", Month = "contr.sum")
+)                                                   #contrasts to account for uneven sampling design
+tab <- Anova(anova.sm2w.rare100, type = 3)
+tab
+# Assumption checks
+qqnorm(residuals(anova.sm2w.rare100))
+qqline(residuals(anova.sm2w.rare100), col = "red")
+shapiro.test(residuals(anova.sm2w.rare100))
+leveneTest(
+  Observed ~ Site * Month,
+  data = sm_2w_rare100
+)
+par(mfrow = c(1, 2))
+plot(anova.sm2w.rare100, which = 1)   # residuals vs fitted: look for a funnel shape
+plot(anova.sm2w.rare100, which = 2)   # Q-Q plot
+par(mfrow = c(1, 1))
+
+# effect sizes (partial eta squared)
+tab$eta_sq <- round(tab$`Sum Sq` / (tab$`Sum Sq` + tab["Residuals", "Sum Sq"]), 3)
+tab
+```
+post hoc code!
+```{r}
+library(emmeans)
+emm.month <- emmeans(anova.sm2w.rare100, pairwise ~ Month, adjust = "tukey")
+
+emm.month$emmeans                                   # estimated mean richness per month
+con <- as.data.frame(emm.month$contrasts)
+subset(con, p.value < 0.05)                         # only the significant month pairs
+```
+
+```{r}
+library(emmeans)
+emmeans(anova.sm2w.rare100, pairwise ~ Month, adjust = "tukey")
+#emmeans(anova.sm2w.rare100, pairwise ~ Site)          # if Site is significant
+#emmeans(anova.sm2w.rare100, pairwise ~ Site | Month)  # if Site:Month is significant
+```
+
+nonparametric + post hoc tests (ART ANOVA) – Evenness
+```{r}
+library(ARTool)
+art.sm2w.rare100 <- art(Evenness ~ Site * Month, data = sm_2w_rare100)
+anova(art.sm2w.rare100)
+#art.con(art.sm2w.rare100, "Month", adjust = "tukey")
+#art.con(art.sm2w.rare100, "Site", adjust = "tukey")
+```
+
+RARE 100 – ONE-WAY Month, TM only
+```{r}
+table(sm_tm_rare100$Month)
+```
+
+```{r}
+#one-way ANOVA – RARE 100, TM only
+anova.smtm.rare100 <- aov(
+  InvSimpson ~ Month,
+  data = sm_tm_rare100
+)
+summary(anova.smtm.rare100)
+# Assumption checks
+qqnorm(residuals(anova.smtm.rare100))
+qqline(residuals(anova.smtm.rare100), col = "red")
+shapiro.test(residuals(anova.smtm.rare100))
+leveneTest(
+  InvSimpson ~ Month,
+  data = sm_tm_rare100
+)
+par(mfrow = c(1, 2))
+plot(anova.smtm.rare100, which = 1)   # residuals vs fitted: look for a funnel shape
+plot(anova.smtm.rare100, which = 2)   # Q-Q plot
+par(mfrow = c(1, 1))
+
+# effect sizes
+tab <- summary(anova.smtm.rare100)[[1]]
+tab$eta_sq <- round(tab$`Sum Sq` / sum(tab$`Sum Sq`), 3)
+tab
+```
+
+```{r}
+library(emmeans)
+emm.tm.rare100 <- emmeans(anova.smtm.rare100, pairwise ~ Month, adjust = "tukey")
+# all pairwise comparisons as a data frame
+con <- as.data.frame(emm.tm.rare100$contrasts)
+# only the significant pairs
+subset(con, p.value < 0.05)
+```
+
+nonparametric one-way *kruskal – Evenness
+```{r}
+kruskal.test(Evenness ~ Month, data = sm_tm_rare100)
+library(FSA)   # install.packages("FSA") if needed
+dunnTest(Evenness ~ Month, data = sm_tm_rare100, method = "holm")
+```
+
+
+ - Observed
+  (2-way) - site effect, month effect, no interaction 
+  (1-way) - month effect
+June_2023 - August_2024	-1071.5800	176.6041	30	-6.067698	3.673045e-05
+July_2023 - August_2024	-1157.2820	203.9248	30	-5.675043	1.082016e-04
+October_2023 - August_2024	-1299.4295	187.3169	30	-6.937065	3.452888e-06
+December_2023 - August_2024	-1259.8895	187.3169	30	-6.725979	6.099798e-06
+February_2024 - August_2024	-991.2687	203.9248	30	-4.860952	1.011097e-03
+April_2024 - August_2024	-1424.2360	176.6041	30	-8.064571	1.781779e-07
+April_2024 - July_2025	-657.8507	169.0855	30	-3.890639	1.311631e-02
+June_2024 - August_2024	-836.2195	187.3169	30	-4.464197	2.946899e-03
+August_2024 - July_2025	766.3853	169.0855	30	4.532531	2.455020e-03
+
+- Evenness (art & kw)
+  (2-way) -  site effect, month effect, significant interaction 
+  (1-way) - month effect
+post hoc:
+December_2023 - July_2025	3.32889448	8.719143e-04	0.030517001	
+July_2025 - June_2023	-3.95416926	7.680103e-05	0.002764837	
+
+- Shannon (expShannon)
+  (2-way) - site + month + interaction significant
+  (1-way) - month effect
+post hoc:
+June_2023 - August_2024	-341.3225	84.33894	30	-4.047033	8.802847e-03
+July_2023 - August_2024	-433.6352	97.38623	30	-4.452736	3.038315e-03
+October_2023 - August_2024	-492.6773	89.45496	30	-5.507546	1.716545e-04
+December_2023 - August_2024	-446.2368	89.45496	30	-4.988396	7.142923e-04
+February_2024 - August_2024	-371.3044	97.38623	30	-3.812700	1.595388e-02
+April_2024 - August_2024	-550.3015	84.33894	30	-6.524880	1.052470e-05
+June_2024 - August_2024	-305.6211	89.45496	30	-3.416480	4.164652e-02
+August_2024 - July_2025	497.3401	80.74839	30	6.159133	2.858089e-05
+
+- Inv Simpson
+  (2-way) - site effect
+  (1-way) - month effect
+post hoc:
+August_2024 - July_2025	212.3764	54.6438	30	3.886561	0.01325208
+  
+ 
+ 
+Alpha diversity was analyzed on unrarefied data for the internal/external and diel experiments, with rarefied data as a sensitivity check; conclusions were identical across data sets. 
+
+For the seasonal experiment, samples were sequenced across two MiSeq runs, and the August 2024 and July 2025 samples were sequenced to a substantially greater depth (median ~110,000–139,000 reads vs. ~26,000–59,000 reads for other months). Because sequencing depth was therefore confounded with sampling time, rarefied data (25,000 reads, averaged over 100 draws) were used as the primary analysis for the seasonal experiment, with unrarefied data as a sensitivity check. 
+- Unrarefied data are primary, unless sequencing depth is confounded with an experimental factor; in that case, rarefied data are primary. - preference for unrarefied because it uses all the data; however, since 2 runs for seasonal samples - and the month factor could be confounded with the sequencing depth factor, using rarefied for primary analyses to account for this 
+
+RECHECK ALPHA FOR SEASONAL (SINCE MESSY ABOVE)
+```{r}
+library(car); library(ARTool); library(tidyverse)
+
+sets_2w <- list(unrare = sm_2w_unrare, matched = sm_2w_unrare_matched,
+                rare1  = sm_2w_rare1,  rare100 = sm_2w_rare100)
+sets_tm <- list(unrare = sm_tm_unrare, matched = sm_tm_unrare_matched,
+                rare1  = sm_tm_rare1,  rare100 = sm_tm_rare100)
+
+# ---- two-way: Site x Month (ANOVA Type III; Evenness = ART) ----
+check_2w <- function(d) {
+  anovas <- map_dfr(c("Observed", "expShannon", "InvSimpson"), function(m) {
+    mod <- aov(reformulate("Site * Month", m), data = d,
+               contrasts = list(Site = "contr.sum", Month = "contr.sum"))
+    a <- Anova(mod, type = 3)
+    ss_res <- a["Residuals", "Sum Sq"]
+    tibble(Metric = m, Term = rownames(a)[2:4],
+           F = a$`F value`[2:4], df1 = a$Df[2:4], df2 = mod$df.residual,
+           p = a$`Pr(>F)`[2:4],
+           eff = a$`Sum Sq`[2:4] / (a$`Sum Sq`[2:4] + ss_res),       # partial eta squared
+           shapiro_p = shapiro.test(residuals(mod))$p.value)
+  })
+  a <- anova(art(Evenness ~ Site * Month, data = d))
+  bind_rows(anovas, tibble(Metric = "Evenness (ART)", Term = as.character(a$Term),
+                           F = a$F, df1 = a$Df, df2 = a$Df.res, p = a$`Pr(>F)`,
+                           eff = a$F * a$Df / (a$F * a$Df + a$Df.res),  # partial eta squared
+                           shapiro_p = NA))
+}
+
+# ---- one-way: Month, TM only (ANOVA; Evenness = Kruskal-Wallis) ----
+check_tm <- function(d) {
+  anovas <- map_dfr(c("Observed", "expShannon", "InvSimpson"), function(m) {
+    mod <- aov(reformulate("Month", m), data = d)
+    s <- summary(mod)[[1]]
+    tibble(Metric = m, Term = "Month",
+           F = s$`F value`[1], df1 = s$Df[1], df2 = s$Df[2], p = s$`Pr(>F)`[1],
+           eff = s$`Sum Sq`[1] / sum(s$`Sum Sq`),                    # eta squared
+           shapiro_p = shapiro.test(residuals(mod))$p.value)
+  })
+  kw <- kruskal.test(Evenness ~ Month, data = d)
+  bind_rows(anovas, tibble(Metric = "Evenness (KW)", Term = "Month",
+                           F = unname(kw$statistic), df1 = unname(kw$parameter), df2 = NA,
+                           p = kw$p.value,
+                           eff = unname(kw$statistic) / (nrow(d) - 1),  # epsilon squared
+                           shapiro_p = NA))
+}
+
+res_2w <- imap_dfr(sets_2w, ~ check_2w(.x) |> mutate(Set = .y))
+res_tm <- imap_dfr(sets_tm, ~ check_tm(.x) |> mutate(Set = .y))
+
+# ---- F (df); p; effect size, side by side ----
+show <- function(res) res |>
+  mutate(df_txt = ifelse(is.na(df2), sprintf("%d", df1), sprintf("%d,%d", df1, df2)),
+         p_txt  = ifelse(p < 0.001, "<0.001*",
+                  paste0(sprintf("%.3f", p), ifelse(p < 0.05, "*", ""))),
+         cell   = sprintf("%.2f (%s); %s; %.2f", F, df_txt, p_txt, eff)) |>
+  select(Metric, Term, Set, cell) |>
+  pivot_wider(names_from = Set, values_from = cell)
+
+show(res_2w)   # two-way: F (df); p; partial eta squared
+show(res_tm)   # TM-only: F (df); p; eta squared  [Evenness: chi-squared (df); p; epsilon squared]
+
+# ---- any normality problems? ----
+bind_rows(twoway = res_2w, tm = res_tm, .id = "Model") |>
+  filter(!is.na(shapiro_p), shapiro_p < 0.05) |>
+  distinct(Model, Metric, Set, shapiro_p)
+```
+post hocs!
+```{r}
+library(emmeans); library(ARTool); library(FSA)
+
+sig <- function(x) subset(as.data.frame(x), p.value < 0.05)   # show only significant pairs
+d2 <- sm_2w_rare100   # two-way data (Oct 2023 – Aug 2024)
+d1 <- sm_tm_rare100   # TM-only data (Jun 2023 – Jul 2025)
+cs <- list(Site = "contr.sum", Month = "contr.sum")
+```
+
+
+TWO-WAY: Site x Month 
+
+```{r}
+# ---- Observed: Site + Month, no interaction -> main effects ----
+m.obs <- aov(Observed ~ Site * Month, data = d2, contrasts = cs)
+emmeans(m.obs, ~ Site)                                  # which site is richer
+sig(emmeans(m.obs, pairwise ~ Month)$contrasts)         # which months differ
+```
+
+```{r}
+art.ev <- art(Evenness ~ Site * Month, data = d2)
+ev.con <- as.data.frame(art.con(art.ev, "Site:Month", adjust = "none"))   # no correction yet
+ev.con <- ev.con[grepl("^SB,(.*) - TM,\\1$", ev.con$contrast), ]          # keep the 6 SB vs TM rows
+ev.con$p.holm <- p.adjust(ev.con$p.value, method = "holm")                # correct across those 6 only
+ev.con
+
+aggregate(Evenness ~ Site, data = d2, mean)   # mean
+aggregate(Evenness ~ Site, data = d2, stats::sd)     # SD   <- NEW
+```
+```{r}
+art.ev <- art(Evenness ~ Site * Month, data = d2)
+ev.all <- as.data.frame(art.con(art.ev, "Site:Month", adjust = "none"))
+
+# keep only same-site comparisons (e.g. "SB,October_2023 - SB,April_2024")
+ev.month <- ev.all[grepl("^(SB|TM),.* - \\1,", ev.all$contrast), ]
+ev.month$Site   <- sub(",.*", "", ev.month$contrast)
+ev.month$p.holm <- ave(ev.month$p.value, ev.month$Site,
+                       FUN = function(p) p.adjust(p, method = "holm"))   # correct within each site (15 tests)
+subset(ev.month, p.holm < 0.05)
+```
+
+
+```{r}
+# ---- expShannon: interaction -> SB vs TM within each month ----
+sh.site <- pairs(emmeans(m.sh, ~ Site | Month))     # the 6 SB vs TM comparisons
+test(sh.site, by = NULL, adjust = "holm")           # Holm across those 6 only
+
+sh.month <- pairs(emmeans(m.sh, ~ Month | Site))     # the 6 SB vs TM comparisons
+test(sh.month, by = NULL, adjust = "holm")  
+```
+
+
+```{r}
+# ---- InvSimpson: Site only -> direction ----
+m.inv <- aov(InvSimpson ~ Site * Month, data = d2, contrasts = cs)
+emmeans(m.inv, ~ Site)                                  # which site is higher
+```
+```{r}
+#verifying post hoc
+for (nm in c("unrare", "matched", "rare1")) {
+  d <- list(unrare = sm_2w_unrare, matched = sm_2w_unrare_matched, rare1 = sm_2w_rare1)[[nm]]
+  cs <- list(Site = "contr.sum", Month = "contr.sum")
+  cat("\n====", nm, "====\n")
+  print(emmeans(aov(Observed   ~ Site * Month, data = d, contrasts = cs), ~ Site))
+  print(emmeans(aov(InvSimpson ~ Site * Month, data = d, contrasts = cs), ~ Site))
+}
+```
+
+REDO ONE WAY TEST
+```{r}
+library(FSA)
+
+d1 <- sm_tm_rare100   # TM only, Jun 2023 – Jul 2025 (rarefied, 100 draws)
+
+# ---- overall tests ----
+for (m in c("Observed", "expShannon", "InvSimpson")) {
+  s <- summary(aov(reformulate("Month", m), data = d1))[[1]]
+  cat(sprintf("%-11s F(%d,%d) = %.2f, p = %.4f, eta2 = %.2f\n", m,
+              s$Df[1], s$Df[2], s$`F value`[1], s$`Pr(>F)`[1], s$`Sum Sq`[1] / sum(s$`Sum Sq`)))
+}
+kw <- kruskal.test(Evenness ~ Month, data = d1)
+cat(sprintf("%-11s chi2(%d) = %.2f, p = %.4f, eps2 = %.2f\n", "Evenness",
+            kw$parameter, kw$statistic, kw$p.value, kw$statistic / (nrow(d1) - 1)))
+
+# ---- significant month pairs (post hoc) ----
+for (m in c("Observed", "expShannon", "InvSimpson")) {
+  tk <- as.data.frame(TukeyHSD(aov(reformulate("Month", m), data = d1))$Month)
+  cat("\n====", m, "(Tukey) ====\n")
+  print(round(tk[tk$`p adj` < 0.05, c("diff", "p adj")], 4))
+}
+dn <- dunnTest(Evenness ~ Month, data = d1, method = "holm")$res
+cat("\n==== Evenness (Dunn, Holm) ====\n")
+print(dn[dn$P.adj < 0.05, c("Comparison", "Z", "P.adj")])
+
+# ---- mean per month (to see which
+```
+
+
+```{r}
+#summary chunk again (copied from above)
+show(res_tm)
+```
+
+plots for seasonal alpha diversity~ set up
+```{r}
+library(tidyverse); library(cowplot); library(car); library(emmeans); library(ARTool); library(FSA)
+
+month_levels <- c("June_2023", "July_2023", "October_2023", "December_2023",
+                  "February_2024", "April_2024", "June_2024", "August_2024", "July_2025")
+
+d2 <- sm_2w_rare100 |> mutate(Month = droplevels(factor(Month, levels = month_levels)),
+                              Site  = factor(Site))           # two-way: SB + TM, Oct 2023 – Aug 2024
+d1 <- sm_tm_rare100 |> mutate(Month = droplevels(factor(Month, levels = month_levels)))  # TM only
+
+site_cols <- c(SB = "#1b9e77", TM = "#7570b3")
+cs <- list(Site = "contr.sum", Month = "contr.sum")
+metrics <- c(Observed   = "Observed richness (ASVs)",
+             Evenness   = "Pielou's evenness (J')",
+             expShannon = "Shannon diversity, exp(H')",
+             InvSimpson = "Inverse Simpson diversity")
+```
+
+
+```{r}
+# ---- helpers ----
+fmt_p     <- function(p) ifelse(p < 0.001, "p < 0.001", sprintf("p = %.3f", p))
+stars     <- function(p) ifelse(p < 0.001, "***", ifelse(p < 0.01, "**", "*"))
+month_lab <- function(z) paste0(substr(z, 1, 3), "\n", sub(".*_", "", z))   # "Oct\n2023"
+
+# from all significant pairs: find any month higher than EVERY other month ("> all"),
+# keep the remaining significant pairs as brackets
+split_pairs <- function(g1, g2, est, p, n_levels) {
+  df <- tibble(g1, g2, est, p) |> filter(p < 0.05)
+  if (nrow(df) == 0) return(list(top = character(0), br = df))
+  df   <- mutate(df, hi = ifelse(est > 0, g1, g2))
+  wins <- table(df$hi)
+  top  <- names(wins)[wins == n_levels - 1]
+  list(top = top, br = filter(df, !hi %in% top))
+}
+```
+
+
+```{r}
+# ---- one panel ----
+make_panel <- function(df, m, ylab, subtitle, twoway, top = character(0), br = NULL, site_br = NULL) {
+  y       <- df[[m]]
+  step    <- diff(range(y)) * 0.08
+  lev     <- levels(df$Month)
+  mon_max <- tapply(y, df$Month, max)
+  ytop    <- max(y) + step * 1.3
+  ann     <- list()
+
+  if (length(top))                                        # "> all" label
+    ann <- c(ann, list(annotate("text", x = match(top, lev), y = mon_max[top] + step,
+                                label = "> all", size = 3, fontface = "bold")))
+
+  if (!is.null(br) && nrow(br)) {                         # brackets between months
+    br <- br |> mutate(x1 = pmin(match(g1, lev), match(g2, lev)),
+                       x2 = pmax(match(g1, lev), match(g2, lev))) |> arrange(x2 - x1)
+    for (i in seq_len(nrow(br))) {
+      yy <- max(y) + step * (i + 0.5)
+      ann <- c(ann, list(
+        annotate("segment", x = br$x1[i], xend = br$x2[i], y = yy, yend = yy, linewidth = 0.4),
+        annotate("segment", x = c(br$x1[i], br$x2[i]), xend = c(br$x1[i], br$x2[i]),
+                 y = yy, yend = yy - step * 0.3, linewidth = 0.4),
+        annotate("text", x = (br$x1[i] + br$x2[i]) / 2, y = yy + step * 0.25,
+                 label = stars(br$p[i]), size = 3.5)))
+    }
+    ytop <- max(ytop, max(y) + step * (nrow(br) + 1.3))
+  }
+
+  if (!is.null(site_br) && nrow(site_br)) {               # SB vs TM brackets within a month
+    for (i in seq_len(nrow(site_br))) {
+      x  <- match(site_br$Month[i], lev)
+      yy <- mon_max[site_br$Month[i]] + step * 0.6
+      ann <- c(ann, list(
+        annotate("segment", x = x - 0.2, xend = x + 0.2, y = yy, yend = yy, linewidth = 0.4),
+        annotate("segment", x = c(x - 0.2, x + 0.2), xend = c(x - 0.2, x + 0.2),
+                 y = yy, yend = yy - step * 0.3, linewidth = 0.4),
+        annotate("text", x = x, y = yy + step * 0.25, label = stars(site_br$p[i]), size = 3.5)))
+    }
+  }
+
+p <- ggplot(df, aes(Month, .data[[m]]))
+  if (twoway) {
+    p <- p +
+      geom_boxplot(aes(fill = Site), position = position_dodge(0.8), width = 0.65,
+                   outlier.shape = NA, alpha = 0.35, colour = "grey35") +
+      geom_point(aes(fill = Site), shape = 21, size = 1.8, colour = "white", stroke = 0.4,
+                 position = position_jitterdodge(jitter.width = 0.15, dodge.width = 0.8, seed = 1))
+  } else {
+    p <- p +
+      geom_boxplot(fill = site_cols["TM"], width = 0.6, outlier.shape = NA,
+                   alpha = 0.35, colour = "grey35") +
+      geom_point(fill = site_cols["TM"], shape = 21, size = 1.8, colour = "white", stroke = 0.4,
+                 position = position_jitter(width = 0.12, seed = 1))
+  }
+  p + ann +
+    geom_blank(data = data.frame(Month = lev[1], yy = ytop), aes(Month, yy), inherit.aes = FALSE) +
+    scale_fill_manual(values = site_cols) +
+    scale_x_discrete(labels = month_lab) +
+    labs(x = NULL, y = ylab, fill = "Site", subtitle = subtitle) +
+    theme_classic(base_size = 11) +
+    theme(plot.subtitle = element_text(size = 8.5, colour = "grey30"), legend.position = "none")
+}
+```
+
+
+```{r}
+# ---- stats behind each two-way panel ----
+twoway_info <- function(m) {
+  if (m == "Evenness") {
+    fit <- art(Evenness ~ Site * Month, data = d2)
+    a <- anova(fit); p <- setNames(a$`Pr(>F)`, as.character(a$Term))
+  } else {
+    fit <- aov(reformulate("Site * Month", m), data = d2, contrasts = cs)
+    a <- Anova(fit, type = 3); p <- setNames(a$`Pr(>F)`, rownames(a))
+  }
+  sub <- sprintf("Site %s; Sampling time %s; Site x Sampling time %s",
+                 fmt_p(p["Site"]), fmt_p(p["Month"]), fmt_p(p["Site:Month"]))
+  top <- character(0); site_br <- NULL
+  if (p["Site:Month"] < 0.05) {                           # interaction -> SB vs TM within months
+    if (m == "Evenness") {
+      con <- as.data.frame(art.con(fit, "Site:Month", adjust = "none"))
+      con <- con[grepl("^SB,(.*) - TM,\\1$", con$contrast), ]
+      site_br <- tibble(Month = sub("^SB,(.*) - TM,.*$", "\\1", con$contrast),
+                        p = p.adjust(con$p.value, "holm"))
+    } else {
+      con <- as.data.frame(test(pairs(emmeans(fit, ~ Site | Month)), by = NULL, adjust = "holm"))
+      site_br <- tibble(Month = as.character(con$Month), p = con$p.value)
+    }
+    site_br <- filter(site_br, p < 0.05)
+  } else if (p["Month"] < 0.05) {                         # no interaction -> month main effect
+    con <- as.data.frame(pairs(emmeans(fit, ~ Month)))
+    g   <- str_split_fixed(as.character(con$contrast), " - ", 2)
+    top <- split_pairs(g[, 1], g[, 2], con$estimate, con$p.value, nlevels(d2$Month))$top
+  }
+  list(sub = sub, top = top, site_br = site_br)
+}
+```
+
+
+```{r}
+# ---- stats behind each one-way (TM) panel ----
+oneway_info <- function(m) {
+  if (m == "Evenness") {
+    kw  <- kruskal.test(Evenness ~ Month, data = d1)
+    sub <- sprintf("Kruskal-Wallis chi2(%d) = %.2f, %s", kw$parameter, kw$statistic, fmt_p(kw$p.value))
+    dn  <- dunnTest(Evenness ~ Month, data = d1, method = "holm")$res
+    g   <- str_split_fixed(dn$Comparison, " - ", 2)
+    sp  <- split_pairs(g[, 1], g[, 2], dn$Z, dn$P.adj, nlevels(d1$Month))
+  } else {
+    fit <- aov(reformulate("Month", m), data = d1)
+    s   <- summary(fit)[[1]]
+    sub <- sprintf("ANOVA F(%d,%d) = %.2f, %s", s$Df[1], s$Df[2], s$`F value`[1], fmt_p(s$`Pr(>F)`[1]))
+    con <- as.data.frame(pairs(emmeans(fit, ~ Month)))          # Tukey-adjusted
+    g   <- str_split_fixed(as.character(con$contrast), " - ", 2)
+    sp  <- split_pairs(g[, 1], g[, 2], con$estimate, con$p.value, nlevels(d1$Month))
+  }
+  list(sub = sub, top = sp$top, br = sp$br)
+}
+```
+
+
+```{r}
+# ---- Figure 1: two-way (SB vs TM, Oct 2023 – Aug 2024) ----
+p2 <- imap(metrics, function(ylab, m) {
+  i <- twoway_info(m)
+  make_panel(d2, m, ylab, i$sub, twoway = TRUE, top = i$top, site_br = i$site_br)
+})
+p2[[1]] <- p2[[1]] + theme(legend.position = "top")
+fig_2w <- plot_grid(plotlist = p2, ncol = 2, labels = "AUTO", align = "hv", axis = "tblr")
+fig_2w
+#ggsave("seasonal_alpha_twoway.pdf", fig_2w, width = 10, height = 8.5)
+```
+
+
+```{r}
+# ---- Figure 2: one-way (TM, Jun 2023 – Jul 2025) ----
+p1 <- imap(metrics, function(ylab, m) {
+  i <- oneway_info(m)
+  make_panel(d1, m, ylab, i$sub, twoway = FALSE, top = i$top, br = i$br)
+})
+fig_1w <- plot_grid(plotlist = p1, ncol = 2, labels = "AUTO", align = "hv", axis = "tblr")
+fig_1w
+#ggsave("seasonal_alpha_TM_oneway.pdf", fig_1w, width = 12, height = 9)
+```
+
+BETA DIVERISTY
+ 
+ di.ps 
+ ie.ps 
+ di.ps
+ sm.ps
+ - two seasonal subsets for beta diversity
+ sm.both.ps
+ sm.tm.ps
+ - use rarefied 100 draws 
+
+```{r}
+library(tidyverse); library(phyloseq)
+
+prev_check <- function(ps, cutoffs = c(2, 3)) {
+  m <- as(otu_table(ps), "matrix"); if (taxa_are_rows(ps)) m <- t(m)   # samples x ASVs
+  m <- m[, colSums(m) > 0, drop = FALSE]
+  prev  <- colSums(m > 0)
+  reads <- colSums(m)
+  map_dfr(cutoffs, function(k) tibble(
+    samples    = nrow(m),
+    cutoff     = paste0(">= ", k, " mats"),
+    ASVs_total = length(prev),
+    ASVs_kept  = sum(prev >= k),
+    pct_ASVs   = round(100 * mean(prev >= k), 1),
+    pct_reads  = round(100 * sum(reads[prev >= k]) / sum(reads), 1)
+  ))
+}
+bind_rows(
+  prev_check(ie.ps)      %>% mutate(set = "Internal/External"),
+  prev_check(di.ps)      %>% mutate(set = "Diel"),
+  prev_check(sm.both.ps) %>% mutate(set = "Seasonal, both sites"),
+  prev_check(sm.tm.ps)   %>% mutate(set = "Seasonal, TM only")
+) %>% relocate(set)
+```
+prevalence filter ( ≥3)
+Data set *unrare for all	            Reads kept at ≥ 3
+Internal/external	                        94.3%
+Diel	                                    97.5%
+Seasonal, both sites	                    94.0% 
+Seasonal, TM only	                        93.8%
+
+now purged filter
+- purge_ps() builds set 2. It applies the purgeOutliers ASV rules (dropping ASVs with too few reads overall) to any phyloseq object, the same filter you used for Temp.
+- rare_avg_ps() builds set 3. It rarefies an object 100 times at a given depth, averages the 100 tables into one, and drops any samples below that depth. This matches your Temp rare100 objects.
+- run_beta() is a general version of your Temp run_beta. It does the CLR transform and Aitchison distance, checks dispersion, and runs the PERMANOVA. ~ also handle the paired internal/external design with restricted permutations.
+
+```{r}
+library(phyloseq); library(vegan); library(permute); library(tidyverse); library(pairwiseAdonis)
+source("purgeOutliers copy.R")
+
+# ---- Set 2: purgeOutliers ASV rules (sample step off) ----
+purge_ps <- function(ps) {
+  m <- as(otu_table(ps), "matrix"); if (taxa_are_rows(ps)) m <- t(m)
+  df <- data.frame(X = seq_len(nrow(m)), sample = rownames(m), m, check.names = FALSE)
+  out <- purgeOutliers(df, count.columns = 3:ncol(df), sampleZcut = -100,
+                       otu.cut = 0.0001, zero.cut = 0.02)
+  prune_samples(out$sample, prune_taxa(colnames(out)[-(1:2)], ps))
+}
+
+# ---- Set 3: average of 100 rarefied tables (drops samples below depth) ----
+rare_avg_ps <- function(ps, depth, n = 100) {
+  ps  <- prune_samples(sample_sums(ps) >= depth, ps)
+  tot <- 0
+  for (i in 1:n) {                                    # running sum keeps memory low
+    r <- rarefy_even_depth(ps, sample.size = depth, rngseed = i, replace = FALSE,
+                           trimOTUs = FALSE, verbose = FALSE)
+    m <- as(otu_table(r), "matrix"); if (taxa_are_rows(r)) m <- t(m)
+    tot <- tot + m[sample_names(ps), taxa_names(ps)]
+  }
+  otu_table(ps) <- otu_table(tot / n, taxa_are_rows = FALSE)
+  prune_taxa(taxa_sums(ps) > 0, ps)
+}
+
+# ---- CLR + Aitchison, dispersion, PERMANOVA (general version of your run_beta) ----
+#   rhs    = right-hand side of the model, e.g. "Temperature" or "Site * Month"
+#   disp   = variable(s) to check dispersion for (each tested separately)
+#   blocks = permute only within this variable (paired designs)
+#   plots  = permute whole units of this variable (between-mat factors)
+run_beta <- function(ps, rhs, disp, by = "terms", blocks = NULL, plots = NULL, n_perm = 9999) {
+  otu <- as(otu_table(ps), "matrix"); if (taxa_are_rows(ps)) otu <- t(otu)
+  md  <- data.frame(sample_data(ps))[rownames(otu), , drop = FALSE]
+  clr <- log(otu + 1); clr <- clr - rowMeans(clr)
+  d   <- vegdist(clr, method = "euclidean")
+  stopifnot(identical(rownames(md), labels(d)))
+
+  perms <- n_perm
+  if (!is.null(blocks)) perms <- how(blocks = md[[blocks]], nperm = n_perm)
+  if (!is.null(plots))  perms <- how(plots = Plots(strata = md[[plots]], type = "free"),
+                                     within = Within(type = "none"), nperm = n_perm)
+
+  disp_res <- map(setNames(disp, disp), function(v) {
+    set.seed(123)
+    permutest(betadisper(d, factor(md[[v]]), bias.adjust = TRUE), permutations = n_perm)
+  })
+  set.seed(123)
+  perm <- adonis2(as.formula(paste("d ~", rhs)), data = md, permutations = perms, by = by)
+
+  list(clr = clr, dist = d, md = md, disp = disp_res, permanova = perm)
+}
+```
+
+Building datasets for each experiment 
+```{r}
+cut_ie <- 3; cut_di <- 3; cut_both <- 3; cut_tm <- 3
+
+prev_filt <- function(ps, k) filter_taxa(ps, function(x) sum(x > 0) >= k, prune = TRUE)
+
+sets <- list(
+  ie   = list(filt = prev_filt(ie.ps, cut_ie),        purged = purge_ps(ie.ps),
+              rare = rare_avg_ps(ie.ps, 39249)),
+  di   = list(filt = prev_filt(di.ps, cut_di),        purged = purge_ps(di.ps),
+              rare = rare_avg_ps(di.ps, 64854)),
+  both = list(filt = prev_filt(sm.both.ps, cut_both), purged = purge_ps(sm.both.ps),
+              rare = rare_avg_ps(sm.both.ps, 25000)),
+  tm   = list(filt = prev_filt(sm.tm.ps, cut_tm),     purged = purge_ps(sm.tm.ps),
+              rare = rare_avg_ps(sm.tm.ps, 25000))
+)
+
+# check: ASVs and samples kept in each set
+map_dfr(sets, ~ map_dfr(.x, ~ tibble(ASVs = ntaxa(.x), samples = nsamples(.x)), .id = "set"),
+        .id = "experiment")
+```
+table looks good
+
+datasets built for each experiment:
+```{r}
+ie.filt.ps   <- sets$ie$filt;   ie.purged.ps   <- sets$ie$purged;   ie.rare.ps   <- sets$ie$rare
+di.filt.ps   <- sets$di$filt;   di.purged.ps   <- sets$di$purged;   di.rare.ps   <- sets$di$rare
+both.filt.ps <- sets$both$filt; both.purged.ps <- sets$both$purged; both.rare.ps <- sets$both$rare
+tm.filt.ps   <- sets$tm$filt;   tm.purged.ps   <- sets$tm$purged;   tm.rare.ps   <- sets$tm$rare
+```
+
+
+```{r}
+for (e in names(sets)) for (s in names(sets[[e]])) {
+  cat("\n==========", e, "-", s, "==========\n")
+  print(sets[[e]][[s]])
+}
+```
+
+
+========== ie - filt ==========
+phyloseq-class experiment-level object
+otu_table()   OTU Table:         [ 5775 taxa and 24 samples ]
+sample_data() Sample Data:       [ 24 samples by 9 sample variables ]
+tax_table()   Taxonomy Table:    [ 5775 taxa by 8 taxonomic ranks ]
+
+========== ie - purged ==========
+phyloseq-class experiment-level object
+otu_table()   OTU Table:         [ 1750 taxa and 24 samples ]
+sample_data() Sample Data:       [ 24 samples by 9 sample variables ]
+tax_table()   Taxonomy Table:    [ 1750 taxa by 8 taxonomic ranks ]
+
+========== ie - rare ==========
+phyloseq-class experiment-level object
+otu_table()   OTU Table:         [ 14135 taxa and 24 samples ]
+sample_data() Sample Data:       [ 24 samples by 9 sample variables ]
+tax_table()   Taxonomy Table:    [ 14135 taxa by 8 taxonomic ranks ]
+
+========== di - filt ==========
+phyloseq-class experiment-level object
+otu_table()   OTU Table:         [ 5453 taxa and 35 samples ]
+sample_data() Sample Data:       [ 35 samples by 5 sample variables ]
+tax_table()   Taxonomy Table:    [ 5453 taxa by 7 taxonomic ranks ]
+
+========== di - purged ==========
+phyloseq-class experiment-level object
+otu_table()   OTU Table:         [ 1530 taxa and 35 samples ]
+sample_data() Sample Data:       [ 35 samples by 5 sample variables ]
+tax_table()   Taxonomy Table:    [ 1530 taxa by 7 taxonomic ranks ]
+
+========== di - rare ==========
+phyloseq-class experiment-level object
+otu_table()   OTU Table:         [ 10910 taxa and 35 samples ]
+sample_data() Sample Data:       [ 35 samples by 5 sample variables ]
+tax_table()   Taxonomy Table:    [ 10910 taxa by 7 taxonomic ranks ]
+
+========== both - filt ==========
+phyloseq-class experiment-level object
+otu_table()   OTU Table:         [ 7247 taxa and 59 samples ]
+sample_data() Sample Data:       [ 59 samples by 11 sample variables ]
+tax_table()   Taxonomy Table:    [ 7247 taxa by 7 taxonomic ranks ]
+
+========== both - purged ==========
+phyloseq-class experiment-level object
+otu_table()   OTU Table:         [ 1842 taxa and 59 samples ]
+sample_data() Sample Data:       [ 59 samples by 11 sample variables ]
+tax_table()   Taxonomy Table:    [ 1842 taxa by 7 taxonomic ranks ]
+
+========== both - rare ==========
+phyloseq-class experiment-level object
+otu_table()   OTU Table:         [ 17666 taxa and 54 samples ]
+sample_data() Sample Data:       [ 54 samples by 11 sample variables ]
+tax_table()   Taxonomy Table:    [ 17666 taxa by 7 taxonomic ranks ]
+
+========== tm - filt ==========
+phyloseq-class experiment-level object
+otu_table()   OTU Table:         [ 5957 taxa and 46 samples ]
+sample_data() Sample Data:       [ 46 samples by 11 sample variables ]
+tax_table()   Taxonomy Table:    [ 5957 taxa by 7 taxonomic ranks ]
+
+========== tm - purged ==========
+phyloseq-class experiment-level object
+otu_table()   OTU Table:         [ 1710 taxa and 46 samples ]
+sample_data() Sample Data:       [ 46 samples by 11 sample variables ]
+tax_table()   Taxonomy Table:    [ 1710 taxa by 7 taxonomic ranks ]
+
+========== tm - rare ==========
+phyloseq-class experiment-level object
+otu_table()   OTU Table:         [ 14891 taxa and 39 samples ]
+sample_data() Sample Data:       [ 39 samples by 11 sample variables ]
+tax_table()   Taxonomy Table:    [ 14891 taxa by 7 taxonomic ranks ]
+
+
+Experiment	
+Set 1: filt (unrarefied, ≥ 3 samples)	~ Set 2: purged (unrarefied, purgeOutliers)	~ Set 3: rare (rarefied, 100-draw mean, unfiltered)
+Internal/external (sets$ie) ~ Primary: 24 samples	~ Sensitivity: 24 samples	~ Sensitivity: 24 samples, 39,249 reads
+Diel (sets$di) ~	Primary: 35 samples	~ Sensitivity: 35 samples	~ Sensitivity: 35 samples, 64,854 reads
+Seasonal, two sites (sets$both)	~ Sensitivity: 59 samples	~ Sensitivity: 59 samples ~	Primary: 54 samples, 25,000 reads
+Seasonal, TM only (sets$tm) ~	Sensitivity: 46 samples	~ Sensitivity: 46 samples	~ Primary: 39 samples, 25,000 reads
+
+some more results for methods (% reads retained after filtering)
+```{r}
+orig <- list(ie = ie.ps, di = di.ps, both = sm.both.ps, tm = sm.tm.ps)
+
+imap_dfr(sets, function(s, e) {
+  o <- orig[[e]]
+  pct <- function(ps) round(100 * sum(sample_sums(ps)) /
+                            sum(sample_sums(prune_samples(sample_names(ps), o))), 1)
+  tibble(Experiment = e,
+         filt_ASVs   = ntaxa(s$filt),   filt_pct_reads   = pct(s$filt),
+         purged_ASVs = ntaxa(s$purged), purged_pct_reads = pct(s$purged),
+         ASVs_total  = ntaxa(o))
+})
+```
+saving datasets:
+```{r}
+saveRDS(sets, "beta_sets.rds")
+```
+
+~
+BETA DIVERSITY MODELS ~ ALL EXPERIMENTS
+~
+*start back here tomorrow
+```{r}
+# ================= RUN ALL MODELS (all 3 data sets each) =================
+
+# ---- Internal/External (paired by mat) ----
+ie_beta <- map(sets$ie, function(ps) list(
+  within = run_beta(ps, "Site * Sample.Type", disp = c("Site", "Sample.Type"), blocks = "MatID"),
+  site   = run_beta(ps, "Site",               disp = "Site",                 plots  = "MatID")))
+
+# ---- Diel (one-way) ----
+di_beta <- map(sets$di, ~ run_beta(.x, "Diel_Time", disp = "Diel_Time"))
+
+# ---- Seasonal, both sites ----
+both_beta <- map(sets$both, function(ps) list(
+  int  = run_beta(ps, "Site * Month", disp = c("Site", "Month")),                 # Site:Month row
+  main = run_beta(ps, "Site + Month", disp = c("Site", "Month"), by = "margin")))  # Site, Month rows
+
+# ---- Seasonal, TM only (one-way) ----
+tm_beta <- map(sets$tm, ~ run_beta(.x, "Month", disp = "Month"))
+
+
+# ================= SUMMARY: PERMANOVA across data sets =================
+perm_row <- function(b, terms) {
+  a <- as.data.frame(b$permanova)
+  tibble(Term = terms, R2 = round(a[terms, "R2"], 3),
+         F = round(a[terms, "F"], 2), p = a[terms, "Pr(>F)"])
+}
+
+perm_summary <- bind_rows(
+  imap_dfr(ie_beta, ~ bind_rows(perm_row(.x$within, c("Sample.Type", "Site:Sample.Type")),
+                                perm_row(.x$site, "Site")) |> mutate(Set = .y, Exp = "IE")),
+  imap_dfr(di_beta,   ~ perm_row(.x, "Diel_Time") |> mutate(Set = .y, Exp = "Diel")),
+  imap_dfr(both_beta, ~ bind_rows(perm_row(.x$int, "Site:Month"),
+                                  perm_row(.x$main, c("Site", "Month"))) |> mutate(Set = .y, Exp = "SS both")),
+  imap_dfr(tm_beta,   ~ perm_row(.x, "Month") |> mutate(Set = .y, Exp = "SS TM"))
+)
+
+perm_summary |>
+  mutate(cell = sprintf("R2=%.3f, F=%.2f, p=%s", R2, F,
+                        ifelse(p < 0.001, "<0.001", sprintf("%.3f", p)))) |>
+  select(Exp, Term, Set, cell) |>
+  pivot_wider(names_from = Set, values_from = cell)
+
+
+# ================= SUMMARY: dispersion across data sets =================
+disp_row <- function(b) imap_dfr(b$disp, ~ tibble(Variable = .y, p = .x$tab[1, "Pr(>F)"]))
+
+bind_rows(
+  imap_dfr(ie_beta,   ~ disp_row(.x$within) |> mutate(Set = .y, Exp = "IE")),
+  imap_dfr(di_beta,   ~ disp_row(.x)        |> mutate(Set = .y, Exp = "Diel")),
+  imap_dfr(both_beta, ~ disp_row(.x$main)   |> mutate(Set = .y, Exp = "SS both")),
+  imap_dfr(tm_beta,   ~ disp_row(.x)        |> mutate(Set = .y, Exp = "SS TM"))
+) |>
+  mutate(p = round(p, 3)) |>
+  pivot_wider(names_from = Set, values_from = p)
+```
+
+
