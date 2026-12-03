@@ -2849,5 +2849,540 @@ bind_rows(
   mutate(p = round(p, 3)) |>
   pivot_wider(names_from = Set, values_from = p)
 ```
+pairwise checks for sm
+```{r}
+pair_perm <- function(ps, var, n_perm = 9999) {
+  otu <- as(otu_table(ps), "matrix"); if (taxa_are_rows(ps)) otu <- t(otu)
+  md  <- data.frame(sample_data(ps))[rownames(otu), , drop = FALSE]
+  clr <- log(otu + 1); clr <- clr - rowMeans(clr)
+  g   <- droplevels(factor(md[[var]]))
+  map_dfr(combn(levels(g), 2, simplify = FALSE), function(p) {
+    k <- g %in% p
+    a <- adonis2(vegdist(clr[k, ], "euclidean") ~ g[k], permutations = n_perm)
+    tibble(A = p[1], B = p[2], R2 = round(a$R2[1], 3), F = round(a$F[1], 2), p = a$`Pr(>F)`[1])
+  }) |> mutate(p_holm = p.adjust(p, "holm"))
+}
+
+ps_both <- sets$both$rare
+md_both <- data.frame(sample_data(ps_both))
+
+# Interaction follow-up 1: Month within each site
+month_by_site <- map(set_names(unique(md_both$Site)),
+                     ~ pair_perm(prune_samples(md_both$Site == .x, ps_both), "Month"))
+
+# Interaction follow-up 2: Site within each month
+site_by_month <- map(set_names(unique(md_both$Month)),
+                     ~ pair_perm(prune_samples(md_both$Month == .x, ps_both), "Site"))
+
+# TM only: Month
+tm_pairs <- pair_perm(sets$tm$rare, "Month")
+```
+```{r}
+month_by_site                        # Month pairs within SB and within TM
+bind_rows(site_by_month, .id = "Month") |>
+  mutate(p_holm = p.adjust(p, "holm"))
+```
+
+
+```{r}
+tm_pairs                             # TM-only Month pairs
+```
+~
+PCOA PLOTS
+~
+
+Internal/External
+```{r}
+ie_colors   <- c("pink3", "steelblue3")   # Sample.Type (in level order)
+site_fills  <- c("#1b9e77", "#7570b3")        # Site (in level order)
+
+make_ie_pcoa <- function(ps, beta, title = NULL) {
+  otu <- as(otu_table(ps), "matrix"); if (taxa_are_rows(ps)) otu <- t(otu)
+  md  <- data.frame(sample_data(ps))[rownames(otu), , drop = FALSE]
+  clr <- log(otu + 1); clr <- clr - rowMeans(clr)
+  d   <- vegdist(clr, method = "euclidean")      # same distance as run_beta
+
+  pcoa    <- ape::pcoa(d)
+  percent <- round(pcoa$values$Relative_eig * 100, 1)
+  df <- cbind(data.frame(PCoA1 = pcoa$vectors[, 1], PCoA2 = pcoa$vectors[, 2]), md)
+
+  hulls <- df %>% group_by(Site) %>% slice(chull(PCoA1, PCoA2))
+
+  s  <- as.data.frame(beta$site$permanova)["Site", ]
+  st <- as.data.frame(beta$within$permanova)["Sample.Type", ]
+  perm_label <- sprintf("Site: R² = %.3f, p = %.3f\nSample type: R² = %.3f, p = %.3f",
+                        s$R2, s$`Pr(>F)`, st$R2, st$`Pr(>F)`)
+
+  ggplot(df, aes(PCoA1, PCoA2)) +
+    geom_polygon(data = hulls, aes(group = Site, fill = Site), alpha = 0.2, color = NA) +
+    geom_line(aes(group = MatID), color = "grey60", linewidth = 0.4) +
+    geom_point(aes(color = Sample.Type), size = 3.5, alpha = 0.9) +
+    scale_color_manual(values = ie_colors, name = "Sample type") +
+    scale_fill_manual(values = site_fills, name = "Site") +
+    annotate("text", x = Inf, y = Inf, hjust = 1.05, vjust = 1.3, size = 3, label = perm_label) +
+    labs(title = title,
+         x = paste0("PCoA 1 (", percent[1], "%)"),
+         y = paste0("PCoA 2 (", percent[2], "%)")) +
+    theme_classic(base_size = 12) +
+    theme(plot.title = element_text(face = "bold", size = 12))
+}
+
+ie.pcoa <- make_ie_pcoa(sets$ie$filt, ie_beta$filt, "Internal/External")
+ie.pcoa
+#ggsave("IE_PCoA.pdf", ie.pcoa, width = 6.5, height = 5)
+```
+Diel
+
+```{r}
+make_diel_pcoa <- function(ps, beta, title = NULL) {
+  otu <- as(otu_table(ps), "matrix"); if (taxa_are_rows(ps)) otu <- t(otu)
+  md  <- data.frame(sample_data(ps))[rownames(otu), , drop = FALSE]
+  md$Diel_Time <- factor(md$Diel_Time)
+  clr <- log(otu + 1); clr <- clr - rowMeans(clr)
+  d   <- vegdist(clr, method = "euclidean")
+
+  pcoa    <- ape::pcoa(d)
+  percent <- round(pcoa$values$Relative_eig * 100, 1)
+  df <- cbind(data.frame(PCoA1 = pcoa$vectors[, 1], PCoA2 = pcoa$vectors[, 2]), md)
+
+  hulls <- df %>% group_by(Diel_Time) %>% slice(chull(PCoA1, PCoA2))
+
+  p <- as.data.frame(beta$permanova)["Diel_Time", ]
+  perm_label <- sprintf("Diel time: R² = %.3f, p = %.3f", p$R2, p$`Pr(>F)`)
+
+  ggplot(df, aes(PCoA1, PCoA2, color = Diel_Time)) +
+    geom_polygon(data = hulls, aes(group = Diel_Time, fill = Diel_Time),
+                 alpha = 0.12, color = NA, show.legend = FALSE) +
+    geom_point(size = 3.5, alpha = 0.9) +
+    scale_color_viridis_d(option = "plasma", end = 0.9, name = "Diel time") +
+    scale_fill_viridis_d(option = "plasma", end = 0.9) +
+    annotate("text", x = Inf, y = Inf, hjust = 1.05, vjust = 1.5, size = 3, label = perm_label) +
+    labs(title = title,
+         x = paste0("PCoA 1 (", percent[1], "%)"),
+         y = paste0("PCoA 2 (", percent[2], "%)")) +
+    theme_classic(base_size = 12) +
+    theme(plot.title = element_text(face = "bold", size = 12))
+}
+
+diel.pcoa <- make_diel_pcoa(sets$di$filt, di_beta$filt, "Diel")
+diel.pcoa
+#ggsave("Diel_PCoA.pdf", diel.pcoa, width = 6.5, height = 5)
+```
+Seasonal 
+
+```{r}
+site_fills   <- c(SB = "#1b9e77", TM = "#7570b3")
+month_levels <- c("June_2023", "July_2023", "October_2023", "December_2023", "February_2024",
+                  "April_2024", "June_2024", "August_2024", "July_2025")
+month_cols   <- setNames(viridisLite::viridis(length(month_levels), option = "turbo", end = 0.95),
+                         month_levels)
+month_labs   <- gsub("_", " ", month_levels)
+
+pcoa_df <- function(ps) {
+  otu <- as(otu_table(ps), "matrix"); if (taxa_are_rows(ps)) otu <- t(otu)
+  md  <- data.frame(sample_data(ps))[rownames(otu), , drop = FALSE]
+  md$Month <- factor(md$Month, levels = month_levels)
+  clr <- log(otu + 1); clr <- clr - rowMeans(clr)
+  pcoa <- ape::pcoa(vegdist(clr, method = "euclidean"))
+  list(df  = cbind(data.frame(PCoA1 = pcoa$vectors[, 1], PCoA2 = pcoa$vectors[, 2]), md),
+       pct = round(pcoa$values$Relative_eig * 100, 1))
+}
+
+pr <- function(b, term) { a <- as.data.frame(b$permanova)[term, ]
+  sprintf("%s: R² = %.3f, p %s", term, a$R2,
+          ifelse(a$`Pr(>F)` < 0.001, "< 0.001", sprintf("= %.3f", a$`Pr(>F)`))) }
+
+base_theme <- theme_classic(base_size = 12) +
+  theme(plot.title = element_text(face = "bold", size = 12))
+
+# ---- A: both sites ----
+a <- pcoa_df(sets$both$rare)
+hulls <- a$df %>% group_by(Site) %>% slice(chull(PCoA1, PCoA2))
+lab_a <- paste(pr(both_beta$rare$main, "Site"), pr(both_beta$rare$main, "Month"),
+               pr(both_beta$rare$int, "Site:Month"), sep = "\n")
+
+p_both <- ggplot(a$df, aes(PCoA1, PCoA2)) +
+  geom_polygon(data = hulls, aes(group = Site, fill = Site), alpha = 0.15, color = NA) +
+  geom_point(aes(color = Month, shape = Site), size = 3.2, alpha = 0.9, show.legend = TRUE) +
+  scale_fill_manual(values = site_fills, name = "Site") +
+  scale_color_manual(values = month_cols, labels = month_labs, limits = month_levels,
+                     drop = FALSE, name = "Sampling time") +
+  labs(title = "SB vs TM", x = paste0("PCoA 1 (", a$pct[1], "%)"), y = paste0("PCoA 2 (", a$pct[2], "%)")) +
+  base_theme
+
+# ---- B: TM time series ----
+b <- pcoa_df(sets$tm$rare)
+p_tm <- ggplot(b$df, aes(PCoA1, PCoA2, color = Month)) +
+  geom_point(size = 3.2, alpha = 0.9, shape = 17) +
+  scale_color_manual(values = month_cols, labels = month_labs, drop = FALSE, name = "Sampling time") +
+  #annotate("text", x = Inf, y = Inf, hjust = 1.05, vjust = 1.5, size = 3, label = pr(tm_beta$rare, "Month")) +
+  labs(title = "TM time series", x = paste0("PCoA 1 (", b$pct[1], "%)"), y = paste0("PCoA 2 (", b$pct[2], "%)")) +
+  base_theme
+
+# ---- panel ----
+leg <- get_legend(p_both)
+ss.pcoa.panel <- plot_grid(
+  p_both + theme(legend.position = "none"),
+  p_tm   + theme(legend.position = "none"),
+  leg, nrow = 1, rel_widths = c(1, 1, 0.35), labels = c("A", "B", "")
+)
+
+ss.pcoa.panel
+#ggsave("Seasonal_PCoA.pdf", ss.pcoa.panel, width = 12, height = 5)
+```
+
+~
+ENVIRONMENTAL STATS PER EXPERIMENT ~ NUTRIENTS & PAM
+~
+****need to run these*****
+~
+NUTRIENT DATA SET UP
+```{r}
+colnames(sample_data(ie.ps))
+colnames(sample_data(di.ps))
+colnames(sample_data(sm.ps))
+```
+getting nutrient dataframes from phyloseq objects
+```{r}
+get_md <- function(ps) data.frame(sample_data(ps))
+
+# ---- Internal/External ----
+ie.nut <- get_md(ie.ps) |>
+  dplyr::select(Sample, Site, Sample.Type, MatID,
+                TOM = X..Organic.Matter, TOC = X..Organic.Carbon, TN = X..Nitrogen)
+
+# ---- Diel ----
+di.nut <- get_md(di.ps) |>
+  dplyr::select(Sample.ID, Diel_Time, Diel_Time_num, TOM) |>
+  dplyr::mutate(Diel_Time = factor(Diel_Time))
+
+# ---- Seasonal (both sites, Oct 2023 - Aug 2024) ----
+ss.both.nut <- get_md(sm.both.ps) |>
+  dplyr::select(Sample.ID, Site, Month, Season, TOM, TOC, TN) |>
+  dplyr::mutate(Month = factor(Month, levels = intersect(month_levels, unique(Month))))
+
+# ---- Seasonal (TM only) ----
+ss.tm.nut <- get_md(sm.tm.ps) |>
+  dplyr::select(Sample.ID, Month, Season, TOM, TOC, TN) |>
+  dplyr::mutate(Month = factor(Month, levels = intersect(month_levels, unique(Month))))
+
+# quick check for missing values
+lapply(list(IE = ie.nut, Diel = di.nut, SS_both = ss.both.nut, SS_TM = ss.tm.nut),
+       \(x) colSums(is.na(x)))
+```
+missing some samples above (due to not going through with all the nutrient analyses)
+
+
+~
+IE NUTS
+~
+```{r}
+View(ie.nut)
+```
+
+```{r}
+library(lmerTest)
+
+m.tom <- lmer(TOM ~ Site * Sample.Type + (1 | MatID), data = ie.nut)
+anova(m.tom)
+
+m.toc <- lmer(TOC ~ Site * Sample.Type + (1 | MatID), data = ie.nut)  # once TOC is confirmed
+anova(m.toc)
+
+# TN: descriptive only
+ie.nut |> dplyr::group_by(Site, Sample.Type) |>
+  dplyr::summarise(n = sum(!is.na(TN)), n_zero = sum(TN == 0, na.rm = TRUE), max = max(TN, na.rm = TRUE))
+
+#assumption checks
+check_lmer <- function(m) {
+  r <- residuals(m)
+  print(shapiro.test(r))                     # normality of residuals
+  par(mfrow = c(1, 3))
+  qqnorm(r); qqline(r)                       # Q-Q plot
+  plot(fitted(m), r, xlab = "Fitted", ylab = "Residuals"); abline(h = 0, lty = 2)
+  qqnorm(ranef(m)$MatID[, 1], main = "MatID random effects"); qqline(ranef(m)$MatID[, 1])
+  par(mfrow = c(1, 1))
+}
+
+check_lmer(m.tom)
+check_lmer(m.toc)
+car::leveneTest(TOM ~ Site * Sample.Type, data = ie.nut)
+car::leveneTest(TOC ~ Site * Sample.Type, data = ie.nut)
+```
+
+notes for nutrient ie tests
+- TOM is complete, so model it the same way as your IE alpha diversity: lmer(TOM ~ Site * Sample.Type + (1 | MatID)).
+- TOC has 16 values. Some mats have only internal or only external.  mixed model can still use those mats, same model works, with less power.
+- TN is almost all 0. Most values are 0.000 and the rest are 0.034–0.056.  Reported  descriptively instead 
+
+
+
+
+~
+DIEL NUTS
+~
+```{r}
+View(di.nut)
+```
+
+```{r}
+m.di.tom <- aov(TOM ~ Diel_Time, data = di.nut)
+summary(m.di.tom)
+
+shapiro.test(residuals(m.di.tom))
+car::leveneTest(TOM ~ Diel_Time, data = di.nut)
+
+TukeyHSD(m.di.tom)   # if assumptions pass
+
+# if normality fails: Kruskal-Wallis + Dunn (Holm)
+# kruskal.test(TOM ~ Diel_Time, data = di.nut)
+# rstatix::dunn_test(di.nut, TOM ~ Diel_Time, p.adjust.method = "holm")
+```
+- TOM only, with 5 independent mats per time point, so it gets a one-way ANOVA 
+- TOM is low (~1%) at times 0, 1 and 6
+- TOM is high (~3–3.5%) at times 2–5. 
+- One time-1 value (3.96) is an outlier?
+
+~
+SS NUTS
+~
+
+site comparison:
+```{r}
+#fixed one value
+ss.both.nut$TN[ss.both.nut$Sample.ID == "MM_SM_C3"] <- 0.064
+View(ss.both.nut)
+```
+
+```{r}
+options(contrasts = c("contr.sum", "contr.poly"))
+#due to uneven groups
+
+# ---- TOM: Site x Month ----
+m.ss.tom <- lm(TOM ~ Site * Month, data = ss.both.nut)
+car::Anova(m.ss.tom, type = 3)
+shapiro.test(residuals(m.ss.tom))
+car::leveneTest(TOM ~ Site * Month, data = ss.both.nut)
+
+# ---- TOC: additive (no TM values in April) ----
+m.ss.toc <- lm(TOC ~ Site + Month, data = ss.both.nut)
+car::Anova(m.ss.toc, type = 2)
+shapiro.test(residuals(m.ss.toc))
+# sensitivity: without the C4 outlier
+car::Anova(update(m.ss.toc, data = subset(ss.both.nut, Sample.ID != "MM_SM_C4")), type = 2)
+
+tn.both <- droplevels(subset(ss.both.nut, !is.na(TN)))
+m.tn.art <- ARTool::art(TN ~ Site * Month, data = tn.both)
+anova(m.tn.art)
+
+#TOC is additive because there are no TM values in April, so the interaction can't be estimated
+#TN nonparametric ART bc values are skewed with many zeros, which would break the normality assumption
+```
+
+tm time series:
+```{r}
+View(ss.tm.nut)
+```
+
+```{r}
+tm.nut <- droplevels(subset(ss.tm.nut, Month != "July_2025"))
+# ---- TOM ----
+m.tm.tom <- aov(TOM ~ Month, data = tm.nut)
+summary(m.tm.tom)
+shapiro.test(residuals(m.tm.tom)); car::leveneTest(TOM ~ Month, data = tm.nut)
+TukeyHSD(m.tm.tom)
+
+# ---- TOC (April has none) ----
+m.tm.toc <- aov(TOC ~ Month, data = droplevels(subset(tm.nut, !is.na(TOC))))
+summary(m.tm.toc)
+shapiro.test(residuals(m.tm.toc))
+
+# ---- TN (drop April, n = 1; nonparametric) ----
+tn.tm <- droplevels(subset(tm.nut, !is.na(TN) & Month != "April_2024"))
+kruskal.test(TN ~ Month, data = tn.tm)
+rstatix::dunn_test(tn.tm, TN ~ Month, p.adjust.method = "holm")
+```
+
+- July 2025 has no nutrient data, so it drops out of all three models.
+- TOM: one-way ANOVA across 8 months.
+- TOC: one-way ANOVA across 7 months; April drops out because it has no TOC values.
+- TN: April has a single value, so drop April.
+  - TN is also mostly zeros and very small values - so nonparametric  Kruskal–Wallis 
+
+
+
+
+~
+PAM DATA
+~
+```{r}
+#has pam across seasons and across internal/external samples
+sm.ie.pam <- read.csv("SM.PAM copy.csv")
+View(sm.ie.pam)
+```
+
+splitting i/e and seasonal pam to match above experiments:
+```{r}
+# 1. IE (July 2023)
+pam.ie <- droplevels(subset(sm.ie.pam, Month._Year == "July_23"))
+car::Anova(lm(Y.II. ~ Site * Sample..Type, data = pam.ie), type = 3)
+View(pam.ie)
+
+# 2. Both sites (pooled sample types)
+pam.both <- droplevels(subset(sm.ie.pam, Month._Year %in% c("Dec_23", "Feb_24", "June_24", "Aug_24")))
+car::Anova(lm(Y.II. ~ Site * Month._Year, data = pam.both), type = 3)
+View(pam.both)
+
+# 3. TM time series (pooled)
+pam.tm <- droplevels(subset(sm.ie.pam, Site == "TM"))
+car::Anova(lm(Y.II. ~ Month._Year, data = pam.tm), type = 2)
+View(pam.tm)
+```
+
+```{r}
+#has pam across diel sampling times
+pam.di <- read.csv("DI.PAM copy.csv")
+View(pam.di)
+```
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+~
+Differential Abundances
+~
+
+checking for unrare, unfiltered data, split for seasonal experiment
+```{r}
+assign_pct <- function(ps) {
+  tax <- as.data.frame(tax_table(ps))
+  sapply(c("Phylum", "Class", "Order", "Family", "Genus"), function(r)
+    round(100 * mean(!is.na(tax[[r]]) & tax[[r]] != ""), 1))
+}
+
+# check these are unfiltered (left number should be bigger)
+c(ntaxa(ie.ps),      ntaxa(sets$ie$filt))
+c(ntaxa(di.ps),      ntaxa(sets$di$filt))
+c(ntaxa(sm.both.ps), ntaxa(sets$both$filt))
+c(ntaxa(sm.tm.ps),   ntaxa(sets$tm$filt))
+
+# % of ASVs assigned at each rank
+rbind(IE      = assign_pct(ie.ps),
+      Diel    = assign_pct(di.ps),
+      SS_both = assign_pct(sm.both.ps),
+      SS_TM   = assign_pct(sm.tm.ps))
+```
+
+***************RUN THIS AT HOME******************
+```{r}
+#DIFFERENTIAL ABUNDANCE (ANCOM-BC2, Class level) 
+# Unfiltered, unrarefied objects; first factor level = reference
+
+# ---- set factor levels ----
+sample_data(di.ps)$Diel_Time  <- factor(sample_data(di.ps)$Diel_Time)
+sample_data(sm.both.ps)$Month <- factor(sample_data(sm.both.ps)$Month,
+                                        levels = intersect(month_levels, unique(sample_data(sm.both.ps)$Month)))
+sample_data(sm.tm.ps)$Month   <- factor(sample_data(sm.tm.ps)$Month,
+                                        levels = intersect(month_levels, unique(sample_data(sm.tm.ps)$Month)))
+
+# ---- Internal/External (paired; interaction not significant in PERMANOVA) ----
+set.seed(123)
+ancom.ie <- ancombc2(
+  data = ie.ps, assay_name = NULL, tax_level = "Class",
+  fix_formula = "Site + Sample.Type", rand_formula = "(1 | MatID)",
+  p_adj_method = "holm", pseudo_sens = TRUE,
+  prv_cut = 0.10, lib_cut = 0, s0_perc = 0.05,
+  group = "Site", struc_zero = TRUE, neg_lb = FALSE, alpha = 0.05,
+  global = FALSE, pairwise = FALSE, dunnet = FALSE, trend = FALSE,
+  n_cl = 6, verbose = TRUE)
+saveRDS(ancom.ie, "ancom_ie_holm.rds")
+
+# ---- Diel (one-way) ----
+set.seed(123)
+ancom.diel <- ancombc2(
+  data = di.ps, assay_name = NULL, tax_level = "Class",
+  fix_formula = "Diel_Time", rand_formula = NULL,
+  p_adj_method = "holm", pseudo_sens = TRUE,
+  prv_cut = 0.10, lib_cut = 0, s0_perc = 0.05,
+  group = "Diel_Time", struc_zero = TRUE, neg_lb = FALSE, alpha = 0.05,
+  global = TRUE, pairwise = TRUE, dunnet = FALSE, trend = FALSE,
+  n_cl = 6, verbose = TRUE)
+saveRDS(ancom.diel, "ancom_diel_holm.rds")
+
+# ---- Seasonal, both sites (Site x Month interaction) ----
+set.seed(123)
+ancom.ss.both <- ancombc2(
+  data = sm.both.ps, assay_name = NULL, tax_level = "Class",
+  fix_formula = "Site * Month", rand_formula = NULL,
+  p_adj_method = "holm", pseudo_sens = TRUE,
+  prv_cut = 0.10, lib_cut = 0, s0_perc = 0.05,
+  group = "Month", struc_zero = FALSE, neg_lb = FALSE, alpha = 0.05,
+  global = FALSE, pairwise = FALSE, dunnet = FALSE, trend = FALSE,
+  n_cl = 6, verbose = TRUE)
+saveRDS(ancom.ss.both, "ancom_ss_both_holm.rds")
+
+# ---- Seasonal, TM only (one-way) ----
+set.seed(123)
+ancom.ss.tm <- ancombc2(
+  data = sm.tm.ps, assay_name = NULL, tax_level = "Class",
+  fix_formula = "Month", rand_formula = NULL,
+  p_adj_method = "holm", pseudo_sens = TRUE,
+  prv_cut = 0.10, lib_cut = 0, s0_perc = 0.05,
+  group = "Month", struc_zero = TRUE, neg_lb = FALSE, alpha = 0.05,
+  global = TRUE, pairwise = TRUE, dunnet = FALSE, trend = FALSE,
+  n_cl = 6, verbose = TRUE)
+saveRDS(ancom.ss.tm, "ancom_ss_tm_holm.rds")
+
+
+```
 
 
