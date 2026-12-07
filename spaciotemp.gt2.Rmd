@@ -3615,9 +3615,8 @@ cat("TM structural-zero classes =", nrow(z.t), "\n")
 ~
 ENVIRONMENTAL STATS PER EXPERIMENT ~ NUTRIENTS & PAM
 ~
-****need to run these*****
 ~
-NUTRIENT DATA SET UP
+NUTRIENT + PAM DATA SET UP
 ```{r}
 colnames(sample_data(ie.ps))
 colnames(sample_data(di.ps))
@@ -3653,9 +3652,39 @@ lapply(list(IE = ie.nut, Diel = di.nut, SS_both = ss.both.nut, SS_TM = ss.tm.nut
 ```
 missing some samples above (due to not going through with all the nutrient analyses)
 
+PAM DATA SET UP
 
+```{r}
+#has pam across seasons and across internal/external samples
+sm.ie.pam <- read.csv("SM.PAM copy.csv")
+View(sm.ie.pam)
+```
+
+splitting i/e and seasonal pam to match above experiments:
+```{r}
+# 1. IE (July 2023)
+pam.ie <- droplevels(subset(sm.ie.pam, Month._Year == "July_23"))
+car::Anova(lm(Y.II. ~ Site * Sample..Type, data = pam.ie), type = 3)
+View(pam.ie)
+
+# 2. Both sites (pooled sample types)
+pam.both <- droplevels(subset(sm.ie.pam, Month._Year %in% c("Dec_23", "Feb_24", "June_24", "Aug_24")))
+car::Anova(lm(Y.II. ~ Site * Month._Year, data = pam.both), type = 3)
+View(pam.both)
+
+# 3. TM time series (pooled)
+pam.tm <- droplevels(subset(sm.ie.pam, Site == "TM"))
+car::Anova(lm(Y.II. ~ Month._Year, data = pam.tm), type = 2)
+View(pam.tm)
+```
+
+```{r}
+#has pam across diel sampling times
+pam.di <- read.csv("DI.PAM copy.csv")
+View(pam.di)
+```
 ~
-IE NUTS
+IE NUTS + PAM
 ~
 ```{r}
 View(ie.nut)
@@ -3667,13 +3696,29 @@ library(lmerTest)
 m.tom <- lmer(TOM ~ Site * Sample.Type + (1 | MatID), data = ie.nut)
 anova(m.tom)
 
+m.tom.log <- lmer(log(TOM) ~ Site * Sample.Type + (1 | MatID), data = ie.nut)
+anova(m.tom.log); check_lmer(m.tom.log)
+```
+update removing outlier
+```{r}
+anova(update(m.tom.log, data = subset(ie.nut, Sample != "E2")))
+```
+
+
+```{r}
 m.toc <- lmer(TOC ~ Site * Sample.Type + (1 | MatID), data = ie.nut)  # once TOC is confirmed
 anova(m.toc)
+```
 
+
+```{r}
 # TN: descriptive only
 ie.nut |> dplyr::group_by(Site, Sample.Type) |>
   dplyr::summarise(n = sum(!is.na(TN)), n_zero = sum(TN == 0, na.rm = TRUE), max = max(TN, na.rm = TRUE))
+```
 
+
+```{r}
 #assumption checks
 check_lmer <- function(m) {
   r <- residuals(m)
@@ -3686,21 +3731,88 @@ check_lmer <- function(m) {
 }
 
 check_lmer(m.tom)
+check_lmer(m.tom.log)
 check_lmer(m.toc)
 car::leveneTest(TOM ~ Site * Sample.Type, data = ie.nut)
+car::leveneTest(log(TOM) ~ Site * Sample.Type, data = ie.nut)
 car::leveneTest(TOC ~ Site * Sample.Type, data = ie.nut)
 ```
 
-notes for nutrient ie tests
+figure for ie nuts
+```{r}
+library(ggplot2)
+
+ie.cols   <- c(Internal = "darkgreen", External = "goldenrod3")
+site.cols <- c(SB = "#1b9e77", TM = "#7570b3")
+site.bg   <- data.frame(Site = c("SB", "TM"), xmin = c(-Inf, 1.5), xmax = c(1.5, Inf))
+pd <- position_dodge(width = 0.75)
+
+p.toc <- ggplot(subset(ie.nut, !is.na(TOC)), aes(Site, TOC, fill = Sample.Type)) +
+  geom_rect(data = site.bg, aes(xmin = xmin, xmax = xmax, ymin = -Inf, ymax = Inf),
+            fill = site.cols[site.bg$Site], alpha = 0.15, inherit.aes = FALSE) +
+  geom_boxplot(position = pd, outlier.shape = NA, alpha = 0.6) +
+  geom_point(position = position_jitterdodge(jitter.width = 0.1, dodge.width = 0.75),
+             size = 2, shape = 21) +
+  scale_x_discrete() +
+  scale_fill_manual(values = ie.cols, name = NULL) +
+  labs(x = NULL, y = "TOC (%)") +
+  theme_classic(base_size = 12)
+
+p.toc
+ggsave("IE_TOC.pdf", p.toc, width = 4.5, height = 4, dpi = 300, bg = "white")
+```
+
+
+pam ie! *all independent sample, no mat id needed
+```{r}
+pam.ie <- droplevels(subset(sm.ie.pam, Month._Year == "July_23"))
+table(pam.ie$Site, pam.ie$Sample..Type)   # check: 8/5/5/5
+
+m.pam.ie <- lm(Y.II. ~ Site * Sample..Type, data = pam.ie,
+               contrasts = list(Site = "contr.sum", Sample..Type = "contr.sum"))
+car::Anova(m.pam.ie, type = 3)
+
+shapiro.test(residuals(m.pam.ie))
+car::leveneTest(Y.II. ~ Site * Sample..Type, data = pam.ie)
+```
+
+notes for ie environmental tests
+
+NUTS
 - TOM is complete, so model it the same way as your IE alpha diversity: lmer(TOM ~ Site * Sample.Type + (1 | MatID)).
+  - tom doesnt pass assumptions so log(tom) ~ this does pass
+  - log tom sig diff between site ~ but when an outlier was removed, this differences is no longer seen 
 - TOC has 16 values. Some mats have only internal or only external.  mixed model can still use those mats, same model works, with less power.
+  - toc passes assumptions 
+  - toc has sig differnece between sample types
+  - internal > external at both sites (figure created)
 - TN is almost all 0. Most values are 0.000 and the rest are 0.034–0.056.  Reported  descriptively instead 
+  descriptive table shows tn values >0 at tm
+PAM
+- pam readings are from separate mats (no independence) 
+- no differences between internal external samples or sites (passes assumptions)
 
+raw nutrients + pam table for supp
+```{r}
+library(dplyr); library(tidyr)
 
+nut.long <- ie.nut |>
+  select(Sample, Site, Sample.Type, MatID, TOM, TOC, TN) |>
+  pivot_longer(c(TOM, TOC, TN), names_to = "Variable", values_to = "Value")
 
+pam.long <- pam.ie |>
+  transmute(Sample = NA, Site, Sample.Type = Sample..Type, MatID = NA,
+            Variable = "Y(II)", Value = Y.II.)
+
+ie.env <- bind_rows(nut.long, pam.long) |> filter(!is.na(Value))
+
+#write.csv(ie.env, "IE_nutrients_PAM.csv", row.names = FALSE)
+
+```
+save other dataframes
 
 ~
-DIEL NUTS
+DIEL NUTS + PAM
 ~
 ```{r}
 View(di.nut)
@@ -3713,19 +3825,87 @@ summary(m.di.tom)
 shapiro.test(residuals(m.di.tom))
 car::leveneTest(TOM ~ Diel_Time, data = di.nut)
 
-TukeyHSD(m.di.tom)   # if assumptions pass
+#TukeyHSD(m.di.tom)   # if assumptions pass
 
-# if normality fails: Kruskal-Wallis + Dunn (Holm)
-# kruskal.test(TOM ~ Diel_Time, data = di.nut)
-# rstatix::dunn_test(di.nut, TOM ~ Diel_Time, p.adjust.method = "holm")
+#if normality fails: Kruskal-Wallis + Dunn (Holm)
+kruskal.test(TOM ~ Diel_Time, data = di.nut)
+rstatix::dunn_test(di.nut, TOM ~ Diel_Time, p.adjust.method = "holm")
 ```
+```{r}
+#save sig pairs
+dunn.di.tom.sig <- subset(dunn.di.tom, p.adj < 0.05)
+dunn.di.tom.sig   # check 4 vs 6 and 5 vs 6 here
+write.csv(dunn.di.tom.sig, "Diel_TOM_Dunn_sig.csv", row.names = FALSE)
+```
+```{r}
+library(ggplot2); library(ggpubr); library(rstatix)
+
+diel.cols <- c("#3B6FB6", "#7B4FA0", "#D45D9A", "#F28C38", "#D45D9A", "#7B4FA0", "#3B6FB6")
+
+dunn.di.tom <- dunn_test(di.nut, TOM ~ Diel_Time, p.adjust.method = "holm") |>
+  add_xy_position(x = "Diel_Time")
+
+p.di.tom <- ggplot(di.nut, aes(Diel_Time, TOM, fill = Diel_Time)) +
+  geom_boxplot(outlier.shape = NA, alpha = 0.6) +
+  geom_jitter(width = 0.1, size = 2, shape = 21) +
+  stat_pvalue_manual(subset(dunn.di.tom, p.adj < 0.05), label = "p.adj.signif",
+                     tip.length = 0.01, hide.ns = TRUE, inherit.aes = FALSE) +
+  scale_fill_manual(values = diel.cols, guide = "none") +
+  scale_y_continuous(breaks = 0:6) +
+  coord_cartesian(ylim = c(0, 6)) +
+  labs(x = "Diel time point", y = "TOM (%)") +
+  theme_classic(base_size = 12)
+
+p.di.tom
+ggsave("Diel_TOM.pdf", p.di.tom, width = 5.5, height = 4, dpi = 300, bg = "white")
+```
+
+pam.di!
+
+```{r}
+m.di.pam <- aov(Y.II. ~ Diel_Time, data = pam.di)
+summary(m.di.pam)
+
+shapiro.test(residuals(m.di.pam))
+car::leveneTest(Y.II. ~ Diel_Time, data = pam.di)
+
+#TukeyHSD(m.di.tom)   # if assumptions pass
+
+#if normality fails: Kruskal-Wallis + Dunn (Holm)
+#kruskal.test(TOM ~ Diel_Time, data = di.nut)
+#rstatix::dunn_test(di.nut, TOM ~ Diel_Time, p.adjust.method = "holm")
+```
+tom & pam raw table for supp
+```{r}
+library(dplyr)
+
+di.env <- bind_rows(
+  di.nut |> transmute(Sample = Sample.ID, Diel_Time = as.character(Diel_Time),
+                      Variable = "TOM (%)", Value = TOM),
+  pam.di |> transmute(Sample = NA, Diel_Time = sub("T", "", Diel_Time),
+                      Variable = "Y(II)", Value = Y.II.)
+) |>
+  filter(!is.na(Value)) |>
+  arrange(factor(Variable, levels = c("TOM (%)", "Y(II)")), as.numeric(Diel_Time))
+
+write.csv(di.env, "Diel_TOM_PAM_raw.csv", row.names = FALSE)
+```
+
+Diel Notes
 - TOM only, with 5 independent mats per time point, so it gets a one-way ANOVA 
 - TOM is low (~1%) at times 0, 1 and 6
 - TOM is high (~3–3.5%) at times 2–5. 
-- One time-1 value (3.96) is an outlier?
+- One time-1 value (3.96) is an outlier ~ no
+- stat sig results (KW) support above patterns 
+- no pam results
+
+
+***
+start back here
+***
 
 ~
-SS NUTS
+SS NUTS + PAM RESULTS
 ~
 
 site comparison:
@@ -3794,36 +3974,6 @@ rstatix::dunn_test(tn.tm, TN ~ Month, p.adjust.method = "holm")
 
 
 ~
-PAM DATA
-~
-```{r}
-#has pam across seasons and across internal/external samples
-sm.ie.pam <- read.csv("SM.PAM copy.csv")
-View(sm.ie.pam)
-```
 
-splitting i/e and seasonal pam to match above experiments:
-```{r}
-# 1. IE (July 2023)
-pam.ie <- droplevels(subset(sm.ie.pam, Month._Year == "July_23"))
-car::Anova(lm(Y.II. ~ Site * Sample..Type, data = pam.ie), type = 3)
-View(pam.ie)
-
-# 2. Both sites (pooled sample types)
-pam.both <- droplevels(subset(sm.ie.pam, Month._Year %in% c("Dec_23", "Feb_24", "June_24", "Aug_24")))
-car::Anova(lm(Y.II. ~ Site * Month._Year, data = pam.both), type = 3)
-View(pam.both)
-
-# 3. TM time series (pooled)
-pam.tm <- droplevels(subset(sm.ie.pam, Site == "TM"))
-car::Anova(lm(Y.II. ~ Month._Year, data = pam.tm), type = 2)
-View(pam.tm)
-```
-
-```{r}
-#has pam across diel sampling times
-pam.di <- read.csv("DI.PAM copy.csv")
-View(pam.di)
-```
 
 
