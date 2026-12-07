@@ -3031,6 +3031,587 @@ ss.pcoa.panel
 #ggsave("Seasonal_PCoA.pdf", ss.pcoa.panel, width = 12, height = 5)
 ```
 
+
+~
+Differential Abundances
+~
+
+checking for unrare, unfiltered data, split for seasonal experiment
+```{r}
+assign_pct <- function(ps) {
+  tax <- as.data.frame(tax_table(ps))
+  sapply(c("Phylum", "Class", "Order", "Family", "Genus"), function(r)
+    round(100 * mean(!is.na(tax[[r]]) & tax[[r]] != ""), 1))
+}
+
+# check these are unfiltered (left number should be bigger)
+c(ntaxa(ie.ps),      ntaxa(sets$ie$filt))
+c(ntaxa(di.ps),      ntaxa(sets$di$filt))
+c(ntaxa(sm.both.ps), ntaxa(sets$both$filt))
+c(ntaxa(sm.tm.ps),   ntaxa(sets$tm$filt))
+
+# % of ASVs assigned at each rank
+rbind(IE      = assign_pct(ie.ps),
+      Diel    = assign_pct(di.ps),
+      SS_both = assign_pct(sm.both.ps),
+      SS_TM   = assign_pct(sm.tm.ps))
+```
+
+```{r}
+library(ANCOMBC)
+```
+
+```{r}
+#DIFFERENTIAL ABUNDANCE (ANCOM-BC2, Class level) 
+# Unfiltered, unrarefied objects; first factor level = reference
+
+# ---- set factor levels ----
+sample_data(di.ps)$Diel_Time  <- factor(sample_data(di.ps)$Diel_Time)
+sample_data(sm.both.ps)$Month <- factor(sample_data(sm.both.ps)$Month,
+                                        levels = intersect(month_levels, unique(sample_data(sm.both.ps)$Month)))
+sample_data(sm.tm.ps)$Month   <- factor(sample_data(sm.tm.ps)$Month,
+                                        levels = intersect(month_levels, unique(sample_data(sm.tm.ps)$Month)))
+
+# ---- Internal/External (paired; interaction not significant in PERMANOVA) ----
+set.seed(123)
+ancom.ie <- ancombc2(
+  data = ie.ps, assay_name = NULL, tax_level = "Class",
+  fix_formula = "Site + Sample.Type", rand_formula = "(1 | MatID)",
+  p_adj_method = "holm", pseudo_sens = TRUE,
+  prv_cut = 0.10, lib_cut = 0, s0_perc = 0.05,
+  group = "Site", struc_zero = TRUE, neg_lb = FALSE, alpha = 0.05,
+  global = FALSE, pairwise = FALSE, dunnet = FALSE, trend = FALSE,
+  n_cl = 6, verbose = TRUE)
+saveRDS(ancom.ie, "ancom_ie_holm.rds")
+
+# ---- Diel (one-way) ----
+set.seed(123)
+ancom.diel <- ancombc2(
+  data = di.ps, assay_name = NULL, tax_level = "Class",
+  fix_formula = "Diel_Time", rand_formula = NULL,
+  p_adj_method = "holm", pseudo_sens = TRUE,
+  prv_cut = 0.10, lib_cut = 0, s0_perc = 0.05,
+  group = "Diel_Time", struc_zero = TRUE, neg_lb = FALSE, alpha = 0.05,
+  global = TRUE, pairwise = TRUE, dunnet = FALSE, trend = FALSE,
+  n_cl = 6, verbose = TRUE)
+saveRDS(ancom.diel, "ancom_diel_holm.rds")
+
+# ---- Seasonal, both sites (Site x Month interaction) ----
+set.seed(123)
+ancom.ss.both <- ancombc2(
+  data = sm.both.ps, assay_name = NULL, tax_level = "Class",
+  fix_formula = "Site * Month", rand_formula = NULL,
+  p_adj_method = "holm", pseudo_sens = TRUE,
+  prv_cut = 0.10, lib_cut = 0, s0_perc = 0.05,
+  group = "Month", struc_zero = FALSE, neg_lb = FALSE, alpha = 0.05,
+  global = FALSE, pairwise = FALSE, dunnet = FALSE, trend = FALSE,
+  n_cl = 6, verbose = TRUE)
+saveRDS(ancom.ss.both, "ancom_ss_both_holm.rds")
+
+# ---- Seasonal, TM only (one-way) ----
+set.seed(123)
+ancom.ss.tm <- ancombc2(
+  data = sm.tm.ps, assay_name = NULL, tax_level = "Class",
+  fix_formula = "Month", rand_formula = NULL,
+  p_adj_method = "holm", pseudo_sens = TRUE,
+  prv_cut = 0.10, lib_cut = 0, s0_perc = 0.05,
+  group = "Month", struc_zero = TRUE, neg_lb = FALSE, alpha = 0.05,
+  global = TRUE, pairwise = TRUE, dunnet = FALSE, trend = FALSE,
+  n_cl = 6, verbose = TRUE)
+saveRDS(ancom.ss.tm, "ancom_ss_tm_holm.rds")
+
+
+```
+
+```{r}
+# ---- HELPER: significant classes for one run, tidy ----
+show_sig <- function(out) {
+  r <- out$res
+  terms <- setdiff(sub("^diff_", "", grep("^diff_", names(r), value = TRUE)), "(Intercept)")
+  do.call(rbind, lapply(terms, function(t) {
+    keep <- r[[paste0("diff_", t)]] %in% TRUE
+    if (!any(keep)) return(NULL)
+    data.frame(term = t, taxon = r$taxon[keep],
+               lfc = round(r[[paste0("lfc_", t)]][keep], 2),
+               q   = signif(r[[paste0("q_", t)]][keep], 3),
+               passed_ss = if (paste0("passed_ss_", t) %in% names(r))
+                             r[[paste0("passed_ss_", t)]][keep] else NA)
+  }))
+}
+
+# ---- Internal/External ----
+View(ancom.ie$res)          # full table
+show_sig(ancom.ie)          # significant only
+View(ancom.ie$zero_ind)     # structural zeros (TRUE = absent in that group)
+
+# ---- Diel ----
+show_sig(ancom.diel)
+View(ancom.diel$res_global) # overall Diel_Time test (diff_abn column)
+View(ancom.diel$res_pair)   # pairwise time points
+View(ancom.diel$zero_ind)
+
+# ---- Seasonal, both sites ----
+show_sig(ancom.ss.both)     # includes Site:Month interaction terms
+
+# ---- Seasonal, TM only ----
+show_sig(ancom.ss.tm)
+View(ancom.ss.tm$res_global)
+View(ancom.ss.tm$res_pair)
+View(ancom.ss.tm$zero_ind)
+```
+
+~
+I/E DIFF ABUND RESULTS
+~
+```{r}
+r <- ancom.ie$res
+sig.site <- r[r$diff_SiteTM, c("taxon", "lfc_SiteTM", "se_SiteTM", "q_SiteTM")]
+sig.site <- sig.site[order(sig.site$lfc_SiteTM), ]   # sorted lowest to highest lfc
+write.csv(sig.site, "ancom_ie_site_sig.csv", row.names = FALSE)
+
+# sensitivity check
+#View(ancom.ie$pseudo_sens_tab)
+sens <- ancom.ie$pseudo_sens_tab
+sens[sens$taxon %in% sig.site$taxon, c("taxon", "SiteTM")]
+```
+```{r}
+#structural zeros
+z <- ancom.ie$zero_ind
+z.true <- z[rowSums(z[, -1]) > 0, ]   # rows with TRUE in either column
+z.true
+write.csv(z.true, "ancom_ie_struc_zeros.csv", row.names = FALSE)
+
+```
+making table?
+```{r}
+r <- ancom.ie$res
+sig.site.cl <- r[r$diff_SiteTM & grepl("^Class:", r$taxon),
+                 c("taxon", "lfc_SiteTM", "se_SiteTM", "q_SiteTM")]
+
+z <- ancom.ie$zero_ind
+z.true.cl <- z[rowSums(z[, -1]) > 0 & grepl("^Class:", z$taxon), ]
+fmt_q <- function(q) ifelse(q < 0.001, "<0.001", formatC(q, format = "f", digits = 3))
+
+da <- sig.site.cl
+da$Section <- ifelse(da$lfc_SiteTM < 0, "Lower at TM", "Higher at TM")
+da$Class   <- sub("^Class:", "", da$taxon)
+da$LFC_SE  <- sprintf("%.2f (%.2f)", da$lfc_SiteTM, da$se_SiteTM)
+da$q       <- fmt_q(da$q_SiteTM)
+da <- da[order(da$Section != "Lower at TM", -abs(da$lfc_SiteTM)), ]
+
+sz <- z.true.cl
+sz <- data.frame(Section = "Detected at only one site",
+                 Class   = sub("^Class:", "", sz$taxon),
+                 LFC_SE  = ifelse(sz[[2]], "TM only", "SB only"),   # col 2 = absent at SB
+                 q       = "—")
+sz <- sz[order(sz$LFC_SE, sz$Class), ]
+
+tab <- rbind(da[, c("Section", "Class", "LFC_SE", "q")], sz)
+write.csv(tab, "Table_IE_ANCOMBC2.csv", row.names = FALSE)
+```
+
+notes for internal/external
+
+- Sample type: None of the 128 taxa differ. Every diff_Sample.TypeExternal is FALSE, and the lowest q is 0.62 (Gammaproteobacteria).
+- For site (TM vs SB) ~ (30/98 classes) differ (negative IFC means lower at TM) (ancom_ie_site_sig)
+
+  - HIgher at SB (23):  Deinococci, Sericytochromatia, Holophagae, Myxococcia, ABY1, Bdellovibrionia, Vampirivibrionia, Kapabacteria, Rhodothermia, Gracilibacteria, Oligoflexia, Leptospirae, Hydrogenedentia, OM190, BD2-11 terrestrial group, 
+*Dominant taxa: Alphaproteobacteria, Anaerolineae, Bacteroidia, Cyanobacteriia, Desulfuromonadia, Phycisphaerae, Spirochaetia, Verrucomicrobiae
+
+- Higher at TM (7):  Subgroup 26,  KD4-96, Latescibacteria, PAUC43f marine benthic group, Vicinamibacteria, Moduliflexia, Aminicenantia
+*Dominant taxa : none higher at TM but Desulfobacteria, Desulfobulbia, Gammaproteobacteria all appear (on bar plot) to be higher at TM - however did not pass the cutoff threshold for ancomb2 reuslts and non were significant
+
+~WHY? 
+The bar plot shows each group's share of the community. A group's share can go up just because other groups shrank, even if the group itself didn't grow.
+- ANCOM-BC2 corrects for that. It asks whether a group changed more than the community as a whole shifted between sites. Desulfobulbia and Desulfobacteria clearly take up a bigger share at TM. But once you account for the overall shift between sites, their increase isn't large enough to be significant.
+- So they are a bigger fraction of the TM community, but we can't say they're actually more abundant without absolute counts like qPCR.
+-  an analogy: a slice of pie looks bigger when the other slices get cut smaller, even if that slice didn't change.
+
+
+- all signifcant results pass senstitivity scores
+
+- additional differences in the rare biosphere may come from structural zeros (some taxa completely absent from each site)
+
+  - absent at SB, only found at TM (16): Syntrophobacteria, Zetaproteobacteria, P9X2b3D02, Nitrospinia, BMS9AB35, Desulfomonilia, Thermoanaerobacteria, Subgroup 18, Desulfobaccia, Kazania, Deferribacteres, S0134 terrestrial group, MD2896-B216, Entotheonellia, Elusimicrobia, Thermodesulfovibrionia
+
+  -absent at TM, only found at SB (5): Chlorobia, Caldisericia, bacteriap25, Methylomirabilia, Microgenomatia
+
+- some patterns ~
+~ higher abundances visually seen (and supported by structural zero results) of desulf-classes at TM
+~TM had lower abundances of dominant classes but more rare classes present 
+~ sulfate-reducing lineages tend toward TM?
+~SB retains more phototrophs (Cyanobacteriia, Chlorobia)
+
+
+~
+DIEL DIFF ABUNDANCE RESULTS
+~
+
+```{r}
+# 1. Global test: classes that change across the diel cycle
+g <- ancom.diel$res_global
+g.sig <- g[g$diff_abn & grepl("^Class:", g$taxon), ]
+g.sig
+write.csv(g.sig, "ancom_diel_global_sig.csv", row.names = FALSE)
+
+# 2. Pairwise results for those classes only
+p <- ancom.diel$res_pair
+p.sig <- p[p$taxon %in% g.sig$taxon, ]
+View(p.sig)   # diff_ columns = which time-point pairs differ
+
+# 3. Structural zeros (classes absent at a time point)
+z <- ancom.diel$zero_ind
+z.true <- z[rowSums(z[, -1]) > 0 & grepl("^Class:", z$taxon), ]
+z.true
+
+```
+```{r}
+g[g$taxon == "Class:Brocadiae", ]
+```
+```{r}
+write.csv(z.true, "ancom_diel_struc_zeros.csv", row.names = FALSE)
+```
+```{r}
+r.d <- ancom.diel$res
+sum(grepl("^Class:", r.d$taxon))                      # classes tested in the model
+length(unique(c(r.d$taxon[grepl("^Class:", r.d$taxon)],
+                z.true$taxon)))                        # classes tested + structural zeros
+```
+
+~
+SEASONAL DIFF ABUND RESULTS
+~
+site comparison model
+#looking at interaction ~ which classes differ between sites at each sampling time? 
+```{r}
+r <- ancom.ss.both$res
+int.cols <- grep("^diff_SiteTM:", names(r), value = TRUE)    # interaction terms
+int.sig <- r[rowSums(r[, int.cols], na.rm = TRUE) > 0 & grepl("^Class:", r$taxon),
+             c("taxon", int.cols)]
+int.sig
+sum(grepl("^Class:", r$taxon))   # classes tested
+```
+```{r}
+sens <- ancom.ss.both$pseudo_sens_tab
+sens[sens$taxon %in% c("Class:Calditrichia", "Class:Babeliae", "Class:Parcubacteria"),
+     c("taxon", "SiteTM:MonthApril_2024", "SiteTM:MonthJune_2024")]
+```
+
+
+
+time series tm results
+```{r}
+# 1. Global test: classes that change across months at TM
+g <- ancom.ss.tm$res_global
+g.sig <- g[g$diff_abn & grepl("^Class:", g$taxon), c("taxon", "W", "p_val", "q_val")]
+g.sig[order(-g.sig$W), ]
+
+# 2. Counts
+r.s <- ancom.ss.tm$res
+z <- ancom.ss.tm$zero_ind
+z.true <- z[rowSums(z[, -1]) > 0 & grepl("^Class:", z$taxon), ]
+sum(grepl("^Class:", r.s$taxon))   # classes tested
+nrow(z.true)                        # structural-zero classes
+```
+which months differ? sig pairwise
+```{r}
+p <- ancom.ss.tm$res_pair
+p <- p[p$taxon %in% g.sig$taxon, ]
+d.cols <- grep("^diff_", names(p), value = TRUE)
+
+pair.list <- do.call(rbind, lapply(seq_len(nrow(p)), function(i) {
+  hit <- d.cols[unlist(p[i, d.cols]) %in% TRUE]
+  if (!length(hit)) return(NULL)
+  data.frame(taxon = p$taxon[i],
+             pair  = sub("^diff_", "", hit),
+             lfc   = round(unlist(p[i, sub("^diff_", "lfc_", hit)]), 2))
+}))
+pair.list
+write.csv(pair.list, "ancom_tm_pairwise_sig.csv", row.names = FALSE)
+```
+
+```{r}
+sens <- ancom.ss.tm$pseudo_sens_tab
+sens[sens$taxon %in% g.sig$taxon, ]
+```
+```{r}
+p    <- ancom.ss.tm$res_pair
+sens <- ancom.ss.tm$pseudo_sens_tab
+p    <- p[p$taxon %in% g.sig$taxon, ]
+d.cols <- grep("^diff_", names(p), value = TRUE)
+
+all.tab <- do.call(rbind, lapply(seq_len(nrow(p)), function(i) {
+  hit <- sub("^diff_", "", d.cols[unlist(p[i, d.cols]) %in% TRUE])
+  if (!length(hit)) return(NULL)
+  s <- sens[sens$taxon == p$taxon[i], ]
+  data.frame(
+    taxon = sub("^Class:", "", p$taxon[i]),
+    pair  = gsub("Month", "", gsub("_Month", " vs ", hit)),
+    lfc   = round(unlist(p[i, paste0("lfc_", hit)]), 2),
+    q     = signif(unlist(p[i, paste0("q_", hit)]), 2),
+    sens  = sapply(hit, function(h) if (h %in% names(s)) round(s[[h]], 3) else NA),
+    row.names = NULL)
+}))
+all.tab$pair <- ifelse(grepl(" vs ", all.tab$pair), all.tab$pair,
+                       paste(all.tab$pair, "vs June_2023"))
+View(all.tab)
+write.csv(all.tab, "ancom_tm_pairwise_all.csv", row.names = FALSE)
+```
+
+```{r}
+sens[sens$taxon %in% g.sig$taxon, ]
+```
+tm time series notes
+
+July 2025 peak
+- Cyanobacteriia: 
+  - higher in July 2025 than June 2023, July 2023, October 2023, December 2023, February 2024 and June 2024.
+  
+- Vampirivibrionia: 
+  -higher in July 2025 than June 2023, October 2023, December 2023, February 2024 and April 2024. 
+  - Also higher in August 2024 than December 2023 and April 2024.
+  
+- Blastocatellia: 
+  - higher in July 2025 than July 2023, October 2023, February 2024, June 2024 and August 2024. 
+  - higher in July 2023 than in October 2023, February 2024 and August 2024
+  - higher in Dec 23 than August 24
+
+- Myxococcia: 
+  - higher in July 2025 than July 2023, December 2023 and April 2024. 
+  - Also higher in October 2023 and August 2024 than July 2023.
+
+- Chlamydiae: 
+  - higher in July 2025 than July 2023, October 2023 and April 2024.
+  
+July 2025 low ~ eh
+- Campylobacteria higher in July 2023, October 2023 and August 2024 than july 25
+
+
+Summer high, winter/spring low
+
+- Desulfovibrionia:
+  - higher in july 23 than December 2023 and April 2024 
+  - Higher in June 2024, August 2024 and July 2025 than December 2023 and April 2024.
+
+  - Babeliae: 
+    - lower in April 2024 than June 2023. 
+    - Higher in June 2024, August 2024 and July 2025 than April 2024.
+
+- Subgroup 22: 
+  - lower in April 2024 than June 2023.
+  - Higher in August 2024 and July 2025 than April 2024.
+  
+Holophagae: 
+  - lower in October 2023 and April 2024 than June 2023.
+
+
+sturctural zero results ~ tm time series ~
+```{r}
+z <- ancom.ss.tm$zero_ind
+n.months <- ncol(z) - 1
+z.true <- z[rowSums(z[, -1]) > 0 & rowSums(z[, -1]) < n.months &
+            grepl("^Class:", z$taxon), ]
+View(z.true)
+write.csv(z.true, "ancom_tm_struc_zeros.csv", row.names = FALSE)
+```
+
+Double check results arent skewed by sequencing depth 
+```{r}
+colSums(z.true[, -1])   # absences per month
+tapply(sample_sums(sm.tm.ps), sample_data(sm.tm.ps)$Month, median)   # median depth per month
+```
+
+clean up table 
+```{r}
+z.out <- z.true
+z.out$taxon <- sub("^Class:", "", z.out$taxon)
+z.out[, -1] <- lapply(z.out[, -1], function(x) ifelse(x, "absent", ""))
+names(z.out)[-1] <- sub(".*Month = (.*)\\)$", "\\1", names(z.out)[-1])
+View(z.out)
+write.csv(z.out, "ancom_tm_struc_zeros.csv", row.names = FALSE)
+```
+
+
+~
+additional ancombc2 models for seasonal~ looking at differences between months ONLY as SB
+```{r}
+# ---- Seasonal, SB only (one-way) ----
+sm.sb.ps <- subset_samples(sm.both.ps, Site == "SB")
+sm.sb.ps <- prune_taxa(taxa_sums(sm.sb.ps) > 0, sm.sb.ps)
+sample_data(sm.sb.ps)$Month <- droplevels(sample_data(sm.sb.ps)$Month)
+table(sample_data(sm.sb.ps)$Month)   # check n per month
+
+set.seed(123)
+ancom.ss.sb <- ancombc2(
+  data = sm.sb.ps, assay_name = NULL, tax_level = "Class",
+  fix_formula = "Month", rand_formula = NULL,
+  p_adj_method = "holm", pseudo_sens = TRUE,
+  prv_cut = 0.10, lib_cut = 0, s0_perc = 0.05,
+  group = "Month", struc_zero = FALSE, neg_lb = FALSE, alpha = 0.05,
+  global = TRUE, pairwise = TRUE, dunnet = FALSE, trend = FALSE,
+  n_cl = 6, verbose = TRUE)
+saveRDS(ancom.ss.sb, "ancom_ss_sbonly_holm.rds")
+
+# ---- Seasonal, both sites (additive: average site difference) ----
+set.seed(123)
+ancom.ss.add <- ancombc2(
+  data = sm.both.ps, assay_name = NULL, tax_level = "Class",
+  fix_formula = "Site + Month", rand_formula = NULL,
+  p_adj_method = "holm", pseudo_sens = TRUE,
+  prv_cut = 0.10, lib_cut = 0, s0_perc = 0.05,
+  group = "Site", struc_zero = TRUE, neg_lb = FALSE, alpha = 0.05,
+  global = FALSE, pairwise = FALSE, dunnet = FALSE, trend = FALSE,
+  n_cl = 6, verbose = TRUE)
+saveRDS(ancom.ss.add, "ancom_ss_add_sitediff_holm.rds")
+```
+
+```{r}
+# ---- SB only: classes that change across months ----
+g.sb <- ancom.ss.sb$res_global
+g.sb.sig <- g.sb[g.sb$diff_abn & g.sb$W > 1 & grepl("^Class:", g.sb$taxon),
+                 c("taxon", "W", "q_val")]
+g.sb.sig[order(-g.sb.sig$W), ]
+sum(grepl("^Class:", ancom.ss.sb$res$taxon))   # classes tested
+```
+```{r}
+#pairwise for sb only 
+p    <- ancom.ss.sb$res_pair
+sens <- ancom.ss.sb$pseudo_sens_tab
+p    <- p[p$taxon %in% g.sb.sig$taxon, ]
+d.cols <- grep("^diff_", names(p), value = TRUE)
+
+all.sb <- do.call(rbind, lapply(seq_len(nrow(p)), function(i) {
+  hit <- sub("^diff_", "", d.cols[unlist(p[i, d.cols]) %in% TRUE])
+  if (!length(hit)) return(NULL)
+  s <- sens[sens$taxon == p$taxon[i], ]
+  data.frame(
+    taxon = sub("^Class:", "", p$taxon[i]),
+    pair  = gsub("Month", "", gsub("_Month", " vs ", hit)),
+    lfc   = round(unlist(p[i, paste0("lfc_", hit)]), 2),
+    q     = signif(unlist(p[i, paste0("q_", hit)]), 2),
+    sens  = sapply(hit, function(h) if (h %in% names(s)) round(s[[h]], 3) else NA),
+    row.names = NULL)
+}))
+all.sb$pair <- ifelse(grepl(" vs ", all.sb$pair), all.sb$pair,
+                      paste(all.sb$pair, "vs October_2023"))
+View(all.sb)
+write.csv(all.sb, "ancom_sb_pairwise_all.csv", row.names = FALSE)
+```
+
+```{r}
+sum(grepl("^Class:", ancom.ss.sb$res$taxon))   # classes tested
+```
+
+sb vs tm 
+
+```{r}
+r.a <- ancom.ss.add$res
+sig.add <- r.a[r.a$diff_SiteTM & grepl("^Class:", r.a$taxon),
+               c("taxon", "lfc_SiteTM", "se_SiteTM", "q_SiteTM")]
+sig.add <- sig.add[order(sig.add$lfc_SiteTM), ]
+sig.add
+nrow(sig.add); sum(grepl("^Class:", r.a$taxon))   # hits / classes tested
+
+sens.a <- ancom.ss.add$pseudo_sens_tab
+sens.a[sens.a$taxon %in% sig.add$taxon, c("taxon", "SiteTM")]   # should be 0
+
+z.a <- ancom.ss.add$zero_ind
+z.a.true <- z.a[rowSums(z.a[, -1]) > 0 & grepl("^Class:", z.a$taxon), ]
+z.a.true
+```
+
+```{r}
+View(sig.add)
+View(z.a.true)
+View(all.tab)   # TM time series pairs
+View(all.sb)    # SB-only pairs
+write.csv(all.tab, "ancom_tm_pairwise_all.csv", row.names = FALSE)
+write.csv(sig.add,  "ancom_ss_add_site_sig.csv",   row.names = FALSE)
+write.csv(z.a.true, "ancom_ss_add_struc_zeros.csv", row.names = FALSE)
+```
+
+~cleaning up tables across all seasonal results
+```{r}
+# ===================== SEASONAL ANCOM-BC2 TABLES =====================
+fmt_q <- function(q) ifelse(q < 0.001, "<0.001", sprintf("%.3f", q))
+clean <- function(x) sub("^Class:", "", x)
+
+# ---- 1. ADDITIVE (Site + Month): site differences + structural zeros ----
+r.a <- ancom.ss.add$res
+da  <- r.a[grepl("^Class:", r.a$taxon) & r.a$diff_SiteTM %in% TRUE, ]
+add.da <- data.frame(
+  Section = ifelse(da$lfc_SiteTM < 0, "Higher at SB", "Higher at TM"),
+  Class   = clean(da$taxon),
+  LFC_SE  = sprintf("%.2f (%.2f)", abs(da$lfc_SiteTM), da$se_SiteTM),
+  q       = fmt_q(da$q_SiteTM),
+  ord     = -abs(da$lfc_SiteTM))
+
+z.a <- ancom.ss.add$zero_ind
+z.a <- z.a[grepl("^Class:", z.a$taxon) & rowSums(z.a[, -1]) > 0, ]
+sb.col <- grep("SB", names(z.a))
+add.sz <- data.frame(
+  Section = ifelse(z.a[[sb.col]], "Detected only at TM", "Detected only at SB"),
+  Class = clean(z.a$taxon), LFC_SE = "", q = "", ord = 0)
+
+sec.order <- c("Higher at SB", "Detected only at SB", "Higher at TM", "Detected only at TM")
+add.tab <- rbind(add.da, add.sz)
+add.tab <- add.tab[order(match(add.tab$Section, sec.order), add.tab$ord, add.tab$Class), 1:4]
+write.csv(add.tab, "Table_seasonal_site_additive.csv", row.names = FALSE)
+
+cat("Additive: classes tested =", sum(grepl("^Class:", r.a$taxon)),
+    "| DA =", nrow(da), "| structural zeros =", nrow(z.a), "\n")
+sens.a <- ancom.ss.add$pseudo_sens_tab
+cat("Additive sensitivity range:", range(sens.a$SiteTM[sens.a$taxon %in% da$taxon]), "\n")
+
+# ---- Pairwise helper (global hits -> significant month pairs) ----
+pair_table <- function(out, ref) {
+  g    <- out$res_global
+  keep <- g$taxon[g$diff_abn %in% TRUE & g$W > 1 & grepl("^Class:", g$taxon)]  # W > 1 drops quirk hits
+  p    <- out$res_pair[out$res_pair$taxon %in% keep, ]
+  sens <- out$pseudo_sens_tab
+  d.cols <- grep("^diff_", names(p), value = TRUE)
+  res <- do.call(rbind, lapply(seq_len(nrow(p)), function(i) {
+    hit <- sub("^diff_", "", d.cols[unlist(p[i, d.cols]) %in% TRUE])
+    if (!length(hit)) return(NULL)
+    lfc <- unlist(p[i, paste0("lfc_", hit)])
+    se  <- unlist(p[i, paste0("se_", hit)])
+    q   <- unlist(p[i, paste0("q_", hit)])
+    s   <- sens[sens$taxon == p$taxon[i], ]
+    ss  <- sapply(hit, function(h) if (h %in% names(s)) s[[h]] else NA)
+    m   <- strsplit(sub("^Month", "", hit), "_Month")
+    a   <- sapply(m, `[`, 1)
+    b   <- sapply(m, function(x) if (length(x) > 1) x[2] else ref)
+    data.frame(Class     = clean(p$taxon[i]),
+               Higher_in = ifelse(lfc > 0, a, b),
+               Than      = ifelse(lfc > 0, b, a),
+               LFC_SE    = sprintf("%.2f (%.2f)", abs(lfc), se),
+               q         = fmt_q(q),
+               sens      = round(ss, 3), row.names = NULL)
+  }))
+  cat(deparse(substitute(out)), ": classes tested =", sum(grepl("^Class:", out$res$taxon)),
+      "| global hits =", length(keep), "\n")
+  res[order(res$Class, res$Higher_in), ]
+}
+
+# ---- 2. SB only: pairwise across sampling times ----
+sb.pairs <- pair_table(ancom.ss.sb, ref = "October_2023")
+write.csv(sb.pairs, "Table_seasonal_SB_pairwise.csv", row.names = FALSE)
+
+# ---- 3. TM only: pairwise across sampling times ----
+tm.pairs <- pair_table(ancom.ss.tm, ref = "June_2023")
+write.csv(tm.pairs, "Table_seasonal_TM_pairwise.csv", row.names = FALSE)
+
+# ---- 4. TM only: structural zeros (absent in some, not all, months) ----
+z.t <- ancom.ss.tm$zero_ind
+z.t <- z.t[grepl("^Class:", z.t$taxon) &
+           rowSums(z.t[, -1]) > 0 & rowSums(z.t[, -1]) < ncol(z.t) - 1, ]
+z.t$taxon <- clean(z.t$taxon)
+z.t[, -1] <- lapply(z.t[, -1], function(x) ifelse(x, "absent", ""))
+names(z.t)[-1] <- sub(".*Month = (.*)\\)$", "\\1", names(z.t)[-1])
+write.csv(z.t, "Table_seasonal_TM_struc_zeros.csv", row.names = FALSE)
+cat("TM structural-zero classes =", nrow(z.t), "\n")
+```
+
 ~
 ENVIRONMENTAL STATS PER EXPERIMENT ~ NUTRIENTS & PAM
 ~
@@ -3243,146 +3824,6 @@ View(pam.tm)
 #has pam across diel sampling times
 pam.di <- read.csv("DI.PAM copy.csv")
 View(pam.di)
-```
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-~
-Differential Abundances
-~
-
-checking for unrare, unfiltered data, split for seasonal experiment
-```{r}
-assign_pct <- function(ps) {
-  tax <- as.data.frame(tax_table(ps))
-  sapply(c("Phylum", "Class", "Order", "Family", "Genus"), function(r)
-    round(100 * mean(!is.na(tax[[r]]) & tax[[r]] != ""), 1))
-}
-
-# check these are unfiltered (left number should be bigger)
-c(ntaxa(ie.ps),      ntaxa(sets$ie$filt))
-c(ntaxa(di.ps),      ntaxa(sets$di$filt))
-c(ntaxa(sm.both.ps), ntaxa(sets$both$filt))
-c(ntaxa(sm.tm.ps),   ntaxa(sets$tm$filt))
-
-# % of ASVs assigned at each rank
-rbind(IE      = assign_pct(ie.ps),
-      Diel    = assign_pct(di.ps),
-      SS_both = assign_pct(sm.both.ps),
-      SS_TM   = assign_pct(sm.tm.ps))
-```
-
-***************RUN THIS AT HOME******************
-```{r}
-#DIFFERENTIAL ABUNDANCE (ANCOM-BC2, Class level) 
-# Unfiltered, unrarefied objects; first factor level = reference
-
-# ---- set factor levels ----
-sample_data(di.ps)$Diel_Time  <- factor(sample_data(di.ps)$Diel_Time)
-sample_data(sm.both.ps)$Month <- factor(sample_data(sm.both.ps)$Month,
-                                        levels = intersect(month_levels, unique(sample_data(sm.both.ps)$Month)))
-sample_data(sm.tm.ps)$Month   <- factor(sample_data(sm.tm.ps)$Month,
-                                        levels = intersect(month_levels, unique(sample_data(sm.tm.ps)$Month)))
-
-# ---- Internal/External (paired; interaction not significant in PERMANOVA) ----
-set.seed(123)
-ancom.ie <- ancombc2(
-  data = ie.ps, assay_name = NULL, tax_level = "Class",
-  fix_formula = "Site + Sample.Type", rand_formula = "(1 | MatID)",
-  p_adj_method = "holm", pseudo_sens = TRUE,
-  prv_cut = 0.10, lib_cut = 0, s0_perc = 0.05,
-  group = "Site", struc_zero = TRUE, neg_lb = FALSE, alpha = 0.05,
-  global = FALSE, pairwise = FALSE, dunnet = FALSE, trend = FALSE,
-  n_cl = 6, verbose = TRUE)
-saveRDS(ancom.ie, "ancom_ie_holm.rds")
-
-# ---- Diel (one-way) ----
-set.seed(123)
-ancom.diel <- ancombc2(
-  data = di.ps, assay_name = NULL, tax_level = "Class",
-  fix_formula = "Diel_Time", rand_formula = NULL,
-  p_adj_method = "holm", pseudo_sens = TRUE,
-  prv_cut = 0.10, lib_cut = 0, s0_perc = 0.05,
-  group = "Diel_Time", struc_zero = TRUE, neg_lb = FALSE, alpha = 0.05,
-  global = TRUE, pairwise = TRUE, dunnet = FALSE, trend = FALSE,
-  n_cl = 6, verbose = TRUE)
-saveRDS(ancom.diel, "ancom_diel_holm.rds")
-
-# ---- Seasonal, both sites (Site x Month interaction) ----
-set.seed(123)
-ancom.ss.both <- ancombc2(
-  data = sm.both.ps, assay_name = NULL, tax_level = "Class",
-  fix_formula = "Site * Month", rand_formula = NULL,
-  p_adj_method = "holm", pseudo_sens = TRUE,
-  prv_cut = 0.10, lib_cut = 0, s0_perc = 0.05,
-  group = "Month", struc_zero = FALSE, neg_lb = FALSE, alpha = 0.05,
-  global = FALSE, pairwise = FALSE, dunnet = FALSE, trend = FALSE,
-  n_cl = 6, verbose = TRUE)
-saveRDS(ancom.ss.both, "ancom_ss_both_holm.rds")
-
-# ---- Seasonal, TM only (one-way) ----
-set.seed(123)
-ancom.ss.tm <- ancombc2(
-  data = sm.tm.ps, assay_name = NULL, tax_level = "Class",
-  fix_formula = "Month", rand_formula = NULL,
-  p_adj_method = "holm", pseudo_sens = TRUE,
-  prv_cut = 0.10, lib_cut = 0, s0_perc = 0.05,
-  group = "Month", struc_zero = TRUE, neg_lb = FALSE, alpha = 0.05,
-  global = TRUE, pairwise = TRUE, dunnet = FALSE, trend = FALSE,
-  n_cl = 6, verbose = TRUE)
-saveRDS(ancom.ss.tm, "ancom_ss_tm_holm.rds")
-
-
 ```
 
 
