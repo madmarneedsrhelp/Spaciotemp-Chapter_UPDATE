@@ -4387,3 +4387,63 @@ p.pam
 ~
 SURVEY PCA PLOT FOR WATER QUALITY VARIABLES
 ~
+
+
+setting up the groups
+```{r}
+library(dplyr); library(vegan); library(factoextra); library(cowplot)
+
+pca.df <- read.csv("pca.df.update copy.csv")
+pca.df$mat_group   <- factor(pca.df$mat, levels = c(0, 1), labels = c("No mats", "Mats"))
+pca.df$month_group <- factor(pca.df$month, levels = c("Mar_2023", "June_2023", "July_2023"),
+                             labels = c("March", "June", "July"))
+pca.df$water_group <- factor(pca.df$water, levels = c("sound", "lagoon", "channel", "river estuary"),
+                             labels = c("S", "L", "C", "RE"))
+table(pca.df$month_group, pca.df$mat_group)   # check: mats only in June/July
+```
+variables & pca ~ salinity only *stands in for cond & tds
+```{r}
+env <- c("sal", "pH", "RDO.Sat", "temp", "DOC")
+cor(pca.df[, c("cond", "sal", "TDS")])   # confirms they're redundant
+
+pca <- prcomp(pca.df[, env], scale. = TRUE)
+summary(pca)                 # % variance per PC
+round(pca$rotation[, 1:2], 2) # loadings: what drives PC1 and PC2
+```
+permanova ~ testing mat & month together
+~passes betadisp 
+```{r}
+d <- dist(scale(pca.df[, env]), method = "euclidean")
+
+adonis2(d ~ month_group + mat_group, data = pca.df, by = "margin", permutations = 9999)
+
+# dispersion checks
+anova(betadisper(d, pca.df$month_group))
+anova(betadisper(d, pca.df$mat_group))
+```
+pairwise months
+```{r}
+library(pairwiseAdonis)
+pairwise.adonis2(d ~ month_group, data = pca.df, permutations = 9999, p.adjust.m = "BH")
+```
+all months differ
+
+biplots!
+```{r}
+pca_panel <- function(grp, title) {
+  fviz_pca_biplot(pca, geom.ind = "point", habillage = grp, addEllipses = FALSE,
+                  label = "var", col.var = "black", pointsize = 3, alpha.ind = 0.8,
+                  repel = TRUE, legend.title = title, title = "") +
+    theme_minimal(base_size = 12)
+}
+
+
+p.month <- pca_panel(pca.df$month_group, "Month")
+p.mat   <- pca_panel(pca.df$mat_group,   "Mat presence")
+p.water <- pca_panel(pca.df$water_group, "Water type")   # descriptive only (channel n = 1)
+
+fig.pca <- plot_grid( p.month,p.mat, p.water, nrow = 1, labels = c("A", "B", "C"))
+fig.pca
+ggsave("final.pca.pdf", fig.pca, width = 15, height = 5, device = cairo_pdf)
+```
+
