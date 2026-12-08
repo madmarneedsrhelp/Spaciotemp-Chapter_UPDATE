@@ -3900,13 +3900,19 @@ Diel Notes
 - no pam results
 
 
-***
-start back here
-***
+
 
 ~
 SS NUTS + PAM RESULTS
 ~
+
+```{r}
+with(ss.both.nut, table(Site, Month, useNA = "no")[, ])   # rows
+xtabs(!is.na(TOM) ~ Site + Month, data = ss.both.nut)
+xtabs(!is.na(TOC) ~ Site + Month, data = ss.both.nut)
+xtabs(!is.na(TN)  ~ Site + Month, data = ss.both.nut)
+table(ss.both.nut$Site, ss.both.nut$TN > 0)
+```
 
 site comparison:
 ```{r}
@@ -3915,16 +3921,37 @@ ss.both.nut$TN[ss.both.nut$Sample.ID == "MM_SM_C3"] <- 0.064
 View(ss.both.nut)
 ```
 
+
 ```{r}
 options(contrasts = c("contr.sum", "contr.poly"))
 #due to uneven groups
+```
 
+
+```{r}
 # ---- TOM: Site x Month ----
 m.ss.tom <- lm(TOM ~ Site * Month, data = ss.both.nut)
 car::Anova(m.ss.tom, type = 3)
 shapiro.test(residuals(m.ss.tom))
 car::leveneTest(TOM ~ Site * Month, data = ss.both.nut)
+#normality assumption didnt pass
 
+m.ss.tom.log <- lm(log(TOM) ~ Site * Month, data = ss.both.nut)
+car::Anova(m.ss.tom.log, type = 3)
+shapiro.test(residuals(m.ss.tom.log))
+car::leveneTest(log(TOM) ~ Site * Month, data = ss.both.nut)
+```
+post hoc test
+```{r}
+library(emmeans)
+emmeans(m.ss.tom.log, ~ Site, type = "response")                 # back-transformed site means
+emm.month <- emmeans(m.ss.tom.log, ~ Month, type = "response")
+emm.month
+pairs(emm.month, adjust = "tukey")                               # month comparisons
+```
+
+
+```{r}
 # ---- TOC: additive (no TM values in April) ----
 m.ss.toc <- lm(TOC ~ Site + Month, data = ss.both.nut)
 car::Anova(m.ss.toc, type = 2)
@@ -3932,14 +3959,99 @@ shapiro.test(residuals(m.ss.toc))
 # sensitivity: without the C4 outlier
 car::Anova(update(m.ss.toc, data = subset(ss.both.nut, Sample.ID != "MM_SM_C4")), type = 2)
 
-tn.both <- droplevels(subset(ss.both.nut, !is.na(TN)))
-m.tn.art <- ARTool::art(TN ~ Site * Month, data = tn.both)
-anova(m.tn.art)
+m.ss.toc.log <- lm(log(TOC) ~ Site + Month, data = ss.both.nut)
+car::Anova(m.ss.toc.log, type = 2)
+shapiro.test(residuals(m.ss.toc.log))
+car::leveneTest(log(TOC) ~ Site * Month, data = ss.both.nut)
+# sensitivity: without the C4 outlier
+car::Anova(update(m.ss.toc.log, data = subset(ss.both.nut, Sample.ID != "MM_SM_C4")), type = 2)
 
-#TOC is additive because there are no TM values in April, so the interaction can't be estimated
-#TN nonparametric ART bc values are skewed with many zeros, which would break the normality assumption
+#try again dropping c4 from model
+car::Anova(update(m.ss.tn, data = subset(ss.both.nut, Sample.ID != "MM_SM_C3")), type = 2)
+```
+```{r}
+#toc no april
+toc.both3 <- droplevels(subset(ss.both.nut, !is.na(TOC) & Month != "April_2024"))
+m.ss.toc3 <- lm(log(TOC) ~ Site + Month, data = toc.both3)
+car::Anova(m.ss.toc3, type = 2)
+shapiro.test(residuals(m.ss.toc3))
 ```
 
+
+```{r}
+m.ss.tn <- lm(TN ~ Site + Month, data = ss.both.nut)
+car::Anova(m.ss.tn, type = 2)
+shapiro.test(residuals(m.ss.tn))
+car::leveneTest(TN ~ interaction(Site, Month), data = ss.both.nut)
+```
+```{r}
+emmeans(m.ss.tn, ~ Site)
+pairs(emmeans(m.ss.tn, ~ Month), adjust = "tukey")
+```
+
+pam.both!
+```{r}
+pam.both$Month._Year <- factor(pam.both$Month._Year, levels = c("Dec_23", "Feb_24", "June_24", "Aug_24"))
+table(pam.both$Site, pam.both$Month._Year)
+
+m.pam.both <- lm(Y.II. ~ Site * Month._Year, data = pam.both)
+car::Anova(m.pam.both, type = 3)
+shapiro.test(residuals(m.pam.both))
+car::leveneTest(Y.II. ~ Site * Month._Year, data = pam.both)
+
+# sensitivity: does Sample Type matter?
+car::Anova(update(m.pam.both, . ~ . + Sample..Type), type = 3)
+```
+
+```{r}
+library(emmeans)
+emm.pam <- emmeans(m.pam.both, ~ Site | Month._Year)
+emm.pam
+pairs(emm.pam)                                          # SB vs TM within each month
+pairs(emmeans(m.pam.both, ~ Month._Year | Site), adjust = "tukey")   # months within each site
+```
+update with july 2023 included
+```{r}
+pam.both <- subset(sm.ie.pam, Month._Year %in% c("July_23", "Dec_23", "Feb_24", "June_24", "Aug_24"))
+pam.both$Month._Year <- factor(pam.both$Month._Year,
+                               levels = c("July_23", "Dec_23", "Feb_24", "June_24", "Aug_24"))
+
+m.pam.both <- lm(Y.II. ~ Site * Month._Year, data = pam.both)
+car::Anova(m.pam.both, type = 3)
+shapiro.test(residuals(m.pam.both))
+car::leveneTest(Y.II. ~ Site * Month._Year, data = pam.both)
+
+library(emmeans)
+pairs(emmeans(m.pam.both, ~ Site | Month._Year))
+pairs(emmeans(m.pam.both, ~ Month._Year | Site), adjust = "tukey")
+```
+
+Notes ~ both sites
+- TOM 
+  -log tranformed to pass normality assumption
+  -stat sig between sites + sampling times (no interaction)
+  - sb > tm
+  - august 24 > april 24
+  
+- TOC:
+ - TM has no values in April, so the Site × Month interaction can't be estimated at all. (additive only)
+ - log tranformed to pass normality assumption
+ - no results
+ 
+- TN: 
+  - only 1–2 values in several cells, so interaction  would be unreliable, so additive is the sensible choice
+  - passed assumptions without log tranformation 
+  - stat sig between sites + sampling times (no interaction)
+  - sb > tm
+  - oct 23 > april & june 24
+
+- PAM
+  - passes assumptions
+  - site/month interaction !
+  - Y(II) higher in dec 23 & feb 24 compared to june & augg 24 (sb site only)
+ 
+
+~
 tm time series:
 ```{r}
 View(ss.tm.nut)
@@ -3947,33 +4059,331 @@ View(ss.tm.nut)
 
 ```{r}
 tm.nut <- droplevels(subset(ss.tm.nut, Month != "July_2025"))
-# ---- TOM ----
+xtabs(!is.na(TOM) ~ Month, data = tm.nut)
+xtabs(!is.na(TOC) ~ Month, data = tm.nut)
+xtabs(!is.na(TN)  ~ Month, data = tm.nut)
+```
+
+
+```{r}
 m.tm.tom <- aov(TOM ~ Month, data = tm.nut)
 summary(m.tm.tom)
 shapiro.test(residuals(m.tm.tom)); car::leveneTest(TOM ~ Month, data = tm.nut)
-TukeyHSD(m.tm.tom)
+#TukeyHSD(m.tm.tom)
+
+m.tm.tom.log <- aov(log(TOM) ~ Month, data = tm.nut)
+summary(m.tm.tom.log)
+shapiro.test(residuals(m.tm.tom.log)); car::leveneTest(log(TOM) ~ Month, data = tm.nut)
+TukeyHSD(m.tm.tom.log)
+```
+
+
+```{r}
 
 # ---- TOC (April has none) ----
 m.tm.toc <- aov(TOC ~ Month, data = droplevels(subset(tm.nut, !is.na(TOC))))
 summary(m.tm.toc)
 shapiro.test(residuals(m.tm.toc))
+car::leveneTest(TOC ~ Month, data = droplevels(subset(tm.nut, !is.na(TOC))))
+TukeyHSD(m.tm.toc)
 
-# ---- TN (drop April, n = 1; nonparametric) ----
-tn.tm <- droplevels(subset(tm.nut, !is.na(TN) & Month != "April_2024"))
-kruskal.test(TN ~ Month, data = tn.tm)
-rstatix::dunn_test(tn.tm, TN ~ Month, p.adjust.method = "holm")
+```
+```{r}
+toc.tm3 <- droplevels(subset(tm.nut, !is.na(TOC) & !Month %in% c("July_2023", "October_2023")))
+m.tm.toc3 <- aov(TOC ~ Month, data = toc.tm3)
+summary(m.tm.toc3)
+shapiro.test(residuals(m.tm.toc3)); car::leveneTest(TOC ~ Month, data = toc.tm3)
+```
+
+
+```{r}
+tn.tm3 <- droplevels(subset(tm.nut, !is.na(TN) & !Month %in% c("April_2024", "June_2024")))
+table(tn.tm3$Month)   # all should be >= 3
+
+m.tm.tn3 <- aov(TN ~ Month, data = tn.tm3)
+summary(m.tm.tn3)
+shapiro.test(residuals(m.tm.tn3)); car::leveneTest(TN ~ Month, data = tn.tm3)
+
+# if assumptions fail:
+kruskal.test(TN ~ Month, data = tn.tm3)
+```
+
+```{r}
+pam.months <- c("June_23", "July_23", "Dec_23", "Feb_24", "April_24", "June_24", "Aug_24", "July_25")
+pam.tm <- subset(sm.ie.pam, Site == "TM")
+pam.tm$Month._Year <- factor(pam.tm$Month._Year, levels = pam.months)
+
+m.pam.tm <- aov(Y.II. ~ Month._Year, data = pam.tm)
+summary(m.pam.tm)
+shapiro.test(residuals(m.pam.tm)); car::leveneTest(Y.II. ~ Month._Year, data = pam.tm)
 ```
 
 - July 2025 has no nutrient data, so it drops out of all three models.
+
 - TOM: one-way ANOVA across 8 months.
-- TOC: one-way ANOVA across 7 months; April drops out because it has no TOC values.
-- TN: April has a single value, so drop April.
+  - log tranformed bc levene test failed
+  - sig month effect
+  - increase in july 23 > dec 23, april 24
+  - decrease in april 24 < feb & aug 24
+  
+- TOC: one-way ANOVA across 7 months; 
+  - April 24 drops out because it has no TOC values., july 23 drops bc not enough samples
+  - no stat significance
+  
+
+- TN: 
+  - April has a single value, so drop April.
   - TN is also mostly zeros and very small values - so nonparametric  Kruskal–Wallis 
+  - kw bc assumptions didnt pass
+  - no stat significance
 
-
+- pam 
+  - passess assumptions, no stat sig across sampling times
 
 
 ~
+saving important dataframes 
+~
+```{r}
+ss.dfs <- list(
+  SS_both_TOM_TN = ss.both.nut,   # both sites: TOM and TN models
+  SS_both_TOC    = "toc.both3",   # both sites: TOC (no April)
+  SS_both_PAM    = "pam.both",
+  TM_TOM         = "tm.nut",
+  TM_TOC         = "toc.tm3",     # no July/Oct 2023
+  TM_TN          = "tn.tm3",      # no April/June 2024
+  TM_PAM         = "pam.tm"
+)
+
+for (nm in names(ss.dfs)) {
+  df <- ss.dfs[[nm]]
+  if (is.character(df)) { if (!exists(df)) { message("skipped: ", df); next }; df <- get(df) }
+  write.csv(df, paste0(nm, ".csv"), row.names = FALSE)
+}
+```
+
+all raw nutrient & pam table in order 
+```{r}
+library(dplyr); library(tidyr)
+
+pam.map <- c(pam.map, Oct_23 = "October_2023", July_24 = "July_2024")
+time.levels <- c("June_2023", "July_2023", "October_2023", "December_2023", "February_2024",
+                 "April_2024", "June_2024", "July_2024", "August_2024", "July_2025")
+## nutrients
+ss.n <- bind_rows(ss.both.nut, mutate(ss.tm.nut, Site = "TM")) |>
+  distinct(Sample.ID, .keep_all = TRUE) |>
+  transmute(Sample = Sample.ID, Site, Sampling_Time = as.character(Month), TOM, TOC, TN) |>
+  pivot_longer(c(TOM, TOC, TN), names_to = "Variable", values_to = "Value") |>
+  mutate(Variable = paste0(Variable, " (%)"))
+
+## PAM
+ss.p <- sm.ie.pam |> transmute(Site, Sample.Type = Sample..Type,
+                               Sampling_Time = unname(pam.map[Month._Year]),
+                               Variable = "Y(II)", Value = Y.II.)
+
+## combine + order
+ss.env <- bind_rows(ss.n, ss.p) |>
+  filter(!is.na(Value)) |>
+  mutate(Variable = factor(Variable, levels = c("TOM (%)", "TOC (%)", "TN (%)", "Y(II)")),
+         Sampling_Time = factor(Sampling_Time, levels = time.levels)) |>
+  relocate(Variable, Sampling_Time, Site, Sample.Type, Sample, Value) |>
+  arrange(Variable, Sampling_Time, Site)
+
+sum(is.na(ss.env$Sampling_Time))   # should be 0 (all months matched)
+write.csv(ss.env, "Supp_seasonal_nutrients_PAM.csv", row.names = FALSE)
+```
+```{r}
+sum(duplicated(ss.n$Sample[!is.na(ss.n$Value)] |> paste(ss.n$Variable[!is.na(ss.n$Value)])))  # should be 0
+nrow(ss.p); nrow(sm.ie.pam)   # should match
+```
+```{r}
+#table update
+library(dplyr)
+
+blocks <- split(ss.env, ss.env$Variable)   # already in TOM, TOC, TN, Y(II) order
+n.max <- max(sapply(blocks, nrow))
+
+pad <- function(df) {
+  df <- df |>
+    mutate(Value = signif(Value, 2), across(everything(), as.character)) |>
+    select(Variable, Sampling_Time, Site, any_of("Sample.Type"), any_of("Sample"), Value) |>
+    select(where(~ !all(is.na(.x))))          # drop empty columns (Sample for PAM, Sample.Type for nutrients)
+  df[(nrow(df) + 1):n.max, ] <- NA
+  df[1:n.max, ]
+}
+
+wide <- do.call(cbind, lapply(blocks, pad))
+hdr  <- sub("^.*?\\.", "", names(wide))     # strip block prefixes from headers
+
+write.table(wide, "Supp_seasonal_nutrients_PAM_wide.csv", sep = ",",
+            row.names = FALSE, col.names = hdr, na = "")
+```
 
 
 
+saving og nutrient files
+```{r}
+write.csv(subset(ie.nut, select = -logTOM), "ie.nuts.csv", row.names = FALSE)
+write.csv(di.nut, "di.nut.csv", row.names = FALSE)
+write.csv(ss.both.nut, "ss.both.nut.csv", row.names = FALSE)
+write.csv(ss.tm.nut, "ss.tm.nut.csv", row.names = FALSE)
+```
+
+
+~combo seasonal nutrient plot
+
+```{r}
+library(ggplot2); library(ggpubr); library(cowplot)
+
+site.cols <- c(SB = "#1b9e77", TM = "#7570b3")
+mlab <- c(June_2023 = "Jun\n2023", July_2023 = "Jul\n2023", October_2023 = "Oct\n2023",
+          December_2023 = "Dec\n2023", February_2024 = "Feb\n2024", April_2024 = "Apr\n2024",
+          June_2024 = "Jun\n2024", August_2024 = "Aug\n2024")
+pd  <- position_dodge(0.8)
+brk <- function(g1, g2, y) data.frame(group1 = g1, group2 = g2, label = "*", y.position = y)
+
+ss_box <- function(df, y, ylab) {
+  ggplot(df, aes(Month, .data[[y]], fill = Site)) +
+    geom_boxplot(position = pd, outlier.shape = NA, alpha = 0.6, width = 0.7) +
+    geom_point(position = position_jitterdodge(jitter.width = 0.1, dodge.width = 0.8),
+               shape = 21, size = 1.8) +
+    scale_fill_manual(values = site.cols, name = NULL) +
+    scale_x_discrete(labels = mlab) +
+    labs(x = NULL, y = ylab) +
+    theme_classic(base_size = 11)
+}
+
+## A: both sites, log(TOM)
+tom.both <- subset(ss.both.nut, !is.na(TOM)); tom.both$logTOM <- log(tom.both$TOM)
+yA <- max(tom.both$logTOM)
+pA <- ss_box(tom.both, "logTOM", "log(TOM %)") +
+  stat_pvalue_manual(brk("April_2024", "August_2024", yA + 0.15),
+                     label = "label", tip.length = 0.01, inherit.aes = FALSE) +
+  labs(subtitle = "Site: F₁,₄₆ = 25.35, p < 0.001;  Month: F₅,₄₆ = 3.20, p = 0.015") +
+  theme(legend.position = "top")
+
+## B: TM only, log(TOM)
+tom.tm <- subset(tm.nut, !is.na(TOM)); tom.tm$logTOM <- log(tom.tm$TOM)
+yB <- max(tom.tm$logTOM)
+brB <- rbind(brk("June_2023", "July_2023",     yB + 0.15),
+             brk("July_2023", "December_2023", yB + 0.35),
+             brk("July_2023", "April_2024",    yB + 0.55),
+             brk("February_2024", "April_2024", yB + 0.75),
+             brk("April_2024", "August_2024",  yB + 0.95))
+pB <- ggplot(tom.tm, aes(Month, logTOM)) +
+  geom_boxplot(fill = site.cols["TM"], outlier.shape = NA, alpha = 0.6, width = 0.6) +
+  geom_jitter(width = 0.1, shape = 21, size = 1.8, fill = site.cols["TM"]) +
+  stat_pvalue_manual(brB, label = "label", tip.length = 0.01) +
+  scale_x_discrete(labels = mlab) +
+  labs(x = NULL, y = "log(TOM %)", subtitle = "TM only — Month: F₇,₃₁ = 6.36, p < 0.001") +
+  theme_classic(base_size = 11) +
+  theme(panel.background = element_rect(fill = scales::alpha(site.cols["TM"], 0.15), colour = NA))
+
+## C: both sites, TN
+tn.both <- subset(ss.both.nut, !is.na(TN))
+yC <- max(tn.both$TN)
+brC <- rbind(brk("October_2023", "April_2024", yC + 0.01),
+             brk("October_2023", "June_2024",  yC + 0.025))
+pC <- ss_box(tn.both, "TN", "TN (%)") +
+  stat_pvalue_manual(brC, label = "label", tip.length = 0.01, inherit.aes = FALSE) +
+  labs(subtitle = "Site: F₁,₂₇ = 10.77, p = 0.003;  Month: F₅,₂₇ = 3.52, p = 0.014") +
+  theme(legend.position = "none")
+
+## layout
+top <- plot_grid(pA, pB, labels = c("A", "B"), rel_widths = c(1, 1.1), align = "h")
+bot <- plot_grid(pC, NULL, labels = c("C", ""), rel_widths = c(1, 1.1))
+fig.ss.nut <- plot_grid(top, bot, ncol = 1)
+
+fig.ss.nut
+ggsave("Seasonal_nutrients.pdf", fig.ss.nut, width = 12, height = 8, dpi = 300, bg = "white")
+```
+
+~combo seasonal pam plot
+
+```{r}
+library(ggplot2); library(ggpubr)
+
+site.cols <- c(SB = "#1b9e77", TM = "#7570b3")
+pam.levels <- c("June_23", "July_23", "Oct_23", "Dec_23", "Feb_24", "April_24",
+                "June_24", "July_24", "Aug_24", "July_25")
+pam.lab <- c(June_23 = "Jun\n2023", July_23 = "Jul\n2023", Oct_23 = "Oct\n2023",
+             Dec_23 = "Dec\n2023", Feb_24 = "Feb\n2024", April_24 = "Apr\n2024",
+             June_24 = "Jun\n2024", July_24 = "Jul\n2024", Aug_24 = "Aug\n2024",
+             July_25 = "Jul\n2025")
+
+pam.all <- sm.ie.pam
+# pam.all <- subset(pam.all, Month._Year != "July_24")   # drop if July_24 is the diel data
+pam.all$Month._Year <- factor(pam.all$Month._Year, levels = pam.levels)
+pam.all <- droplevels(pam.all)
+
+# SB month differences (Site x Month model, Tukey within SB)
+br.sb <- data.frame(group1 = c("Feb_24", "Feb_24", "Dec_23"),
+                    group2 = c("June_24", "Aug_24", "Aug_24"),
+                    label  = c("***", "***", "*"),
+                    y.position = c(1.00, 1.07, 1.14))
+
+p.pam <- ggplot(pam.all, aes(Month._Year, Y.II., fill = Site)) +
+  geom_boxplot(position = position_dodge(0.8), outlier.shape = NA, alpha = 0.4, width = 0.7) +
+  geom_point(position = position_jitterdodge(jitter.width = 0.1, dodge.width = 0.8),
+             shape = 21, size = 2) +
+  stat_pvalue_manual(br.sb, label = "label", tip.length = 0.01,
+                     color = site.cols["SB"], inherit.aes = FALSE) +
+  scale_fill_manual(values = site.cols, name = NULL) +
+  scale_x_discrete(labels = pam.lab) +
+  scale_y_continuous(breaks = seq(0, 1, 0.2)) +
+  coord_cartesian(ylim = c(0, 1.18)) +
+  labs(x = NULL, y = "Y(II)",
+       subtitle = paste0("Site × Month (Dec 2023–Aug 2024): F₃,₄₂ = 4.15, p = 0.012\n",
+                         "TM time series: F₇,₅₄ = 2.06, p = 0.065")) +
+  theme_classic(base_size = 11) +
+  theme(legend.position = "top")
+
+p.pam
+#ggsave("Seasonal_PAM.png", p.pam, width = 10, height = 5, dpi = 300, bg = "white")
+```
+
+final pam!
+```{r}
+library(ggplot2); library(ggpubr)
+
+site.cols <- c(SB = "#1b9e77", TM = "#7570b3")
+pam.levels <- c("June_23", "July_23", "Oct_23", "Dec_23", "Feb_24", "April_24",
+                "June_24", "Aug_24", "July_25")
+pam.lab <- c(June_23 = "Jun\n2023", July_23 = "Jul\n2023", Oct_23 = "Oct\n2023",
+             Dec_23 = "Dec\n2023", Feb_24 = "Feb\n2024", April_24 = "Apr\n2024",
+             June_24 = "Jun\n2024", Aug_24 = "Aug\n2024", July_25 = "Jul\n2025")
+
+pam.all <- subset(sm.ie.pam, Month._Year != "July_24")
+pam.all$Month._Year <- factor(pam.all$Month._Year, levels = pam.levels)
+pam.all <- droplevels(pam.all)
+
+# Site x Month model (Jul 2023 - Aug 2024), Tukey within each site
+br.sb <- data.frame(group1 = c("July_23", "Feb_24", "Feb_24", "Dec_23"),
+                    group2 = c("Feb_24", "June_24", "Aug_24", "Aug_24"),
+                    label  = c("***", "**", "***", "*"),
+                    y.position = c(1.00, 1.07, 1.14, 1.21))
+br.tm <- data.frame(group1 = "July_23", group2 = "Dec_23", label = "*", y.position = 0.93)
+
+p.pam <- ggplot(pam.all, aes(Month._Year, Y.II.)) +
+  geom_boxplot(fill = "grey90", outlier.shape = NA, width = 0.75) +
+  geom_jitter(aes(fill = Site), width = 0.15, shape = 21, size = 2.2, colour = "grey30") +
+  stat_pvalue_manual(br.sb, label = "label", tip.length = 0.01,
+                     color = site.cols["SB"], inherit.aes = FALSE) +
+  stat_pvalue_manual(br.tm, label = "label", tip.length = 0.01,
+                     color = site.cols["TM"], inherit.aes = FALSE) +
+  scale_fill_manual(values = site.cols, name = "Site") +
+  scale_x_discrete(labels = pam.lab) +
+  scale_y_continuous(breaks = seq(0, 1, 0.25)) +
+  coord_cartesian(ylim = c(0, 1.25)) +
+  labs(x = NULL, y = "Y(II)",
+       subtitle = paste0("Site × Month (Jul 2023–Aug 2024): F₄,₆₃ = 2.68, p = 0.040\n",
+                         "TM time series: F₇,₅₄ = 2.06, p = 0.065")) +
+  theme_classic(base_size = 11) +
+  theme(legend.position = "top")
+
+p.pam
+#ggsave("Seasonal_PAM.png", p.pam, width = 10, height = 8, dpi = 300, bg = "white")
+```
+~
+SURVEY PCA PLOT FOR WATER QUALITY VARIABLES
+~
