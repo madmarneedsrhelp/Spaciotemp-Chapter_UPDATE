@@ -1,0 +1,778 @@
+---
+title: "spaciotempgit2figures"
+output: html_document
+date: "2026-12-09"
+---
+
+FIGURE CHEAT SHEET 
+Order: PCA > BAR > ALPHA > BETA > NUTRIENT > PAM > COMBO (combos need the plots above them).
+
+Files needed in the working directory:
+- pca.df.update copy.csv
+- CH1_IE_16S_ps.cleaner copy.RDS, diel.ps.cleaner copy.rds, sm.ps.cleaner.byrun.rds
+- beta_sets.rds (filt / purged / rare sets for ie, di, both, tm)
+- SM.PAM copy.csv
+- sm_alpha_rare100.rds (made automatically the first time the seasonal alpha chunk runs)
+
+~SETUP~
+```{r}
+getwd()
+```
+
+```{r setup}
+library(phyloseq); library(tidyverse); library(vegan); library(permute)
+library(cowplot); library(ggpubr); library(rstatix); library(factoextra)
+library(lme4); library(lmerTest); library(car); library(emmeans); library(ARTool); library(FSA)
+
+save_figs <- TRUE
+dir.create("cheatsheetupdatefigs", showWarnings = FALSE)
+save_fig  <- function(p, file, w, h, ...) if (save_figs) ggsave(file.path("cheatsheetupdatefigs", file), p, width = w, height = h, bg = "white", ...)
+
+month_levels <- c("June_2023", "July_2023", "October_2023", "December_2023",
+                  "February_2024", "April_2024", "June_2024", "August_2024", "July_2025")
+```
+
+```{r load data}
+pca.df    <- read.csv("pca.df.update copy.csv")
+sm.ie.pam <- read.csv("SM.PAM copy 2.csv")
+sets      <- readRDS("beta_sets.rds")
+
+ie.ps.cleaner <- readRDS("CH1_IE_16S_ps.cleaner copy.RDS")
+di.ps.cleaner <- readRDS("diel.ps.cleaner copy.rds")
+sm.ps.cleaner <- readRDS("sm.ps.cleaner.byrun.rds")
+```
+
+```{r phyloseq setup}
+# ---- Internal/External ----
+ie.ps <- prune_taxa(taxa_sums(ie.ps.cleaner) > 0, ie.ps.cleaner)
+tt <- tax_table(ie.ps); colnames(tt)[colnames(tt) == "V8"] <- "Sequence"; tax_table(ie.ps) <- tt
+sd <- data.frame(sample_data(ie.ps)); sd$is.neg <- NULL
+sd$Mat[sd$Sample %in% c("D7", "D8")] <- 8                       # mat-number typo fix
+sd$Sample.Type <- factor(sd$Sample.Type, levels = c("Internal", "External"))
+sd$Site  <- factor(sd$Site)
+sd$MatID <- factor(paste(sd$Site, sd$Mat, sep = "_"))
+sample_data(ie.ps) <- sample_data(sd)
+
+# ---- Diel ----
+di.ps <- prune_taxa(taxa_sums(di.ps.cleaner) > 0, di.ps.cleaner)
+tt <- tax_table(di.ps); colnames(tt)[colnames(tt) == "V7"] <- "Sequence"; tax_table(di.ps) <- tt
+sd <- data.frame(sample_data(di.ps)); sd$is.neg <- NULL
+sd$Diel_Time <- factor(sd$Diel_Time, levels = 0:6)
+sample_data(di.ps) <- sample_data(sd)
+
+# ---- Seasonal ----
+sm.ps <- prune_taxa(taxa_sums(sm.ps.cleaner) > 0, sm.ps.cleaner)
+sd <- data.frame(sample_data(sm.ps)); sd$is.neg <- NULL
+sd[] <- lapply(sd, function(x) if (is.character(x)) trimws(x) else x)
+sd$Month <- factor(sd$Month, levels = month_levels)
+sd$Site  <- factor(sd$Site)
+sample_data(sm.ps) <- sample_data(sd)
+
+both_months <- c("October_2023", "December_2023", "February_2024", "April_2024", "June_2024", "August_2024")
+sm.tm.ps   <- subset_samples(sm.ps, Site == "TM")
+sm.tm.ps   <- prune_taxa(taxa_sums(sm.tm.ps) > 0, sm.tm.ps)
+sm.both.ps <- subset_samples(sm.ps, Month %in% both_months)
+sm.both.ps <- prune_taxa(taxa_sums(sm.both.ps) > 0, sm.both.ps)
+sample_data(sm.tm.ps)$Month   <- droplevels(sample_data(sm.tm.ps)$Month)
+sample_data(sm.both.ps)$Month <- droplevels(sample_data(sm.both.ps)$Month)
+```
+
+```{r nutrient dataframes}
+get_md <- function(ps) data.frame(sample_data(ps))
+
+ie.nut <- get_md(ie.ps) |>
+  dplyr::select(Sample, Site, Sample.Type, MatID,
+                TOM = X..Organic.Matter, TOC = X..Organic.Carbon, TN = X..Nitrogen)
+
+di.nut <- get_md(di.ps) |> dplyr::select(Sample.ID, Diel_Time, TOM)
+
+ss.both.nut <- get_md(sm.both.ps) |> dplyr::select(Sample.ID, Site, Month, TOM, TOC, TN)
+ss.both.nut$TN[ss.both.nut$Sample.ID == "MM_SM_C3"] <- 0.064     # TN value fix
+
+ss.tm.nut <- get_md(sm.tm.ps) |> dplyr::select(Sample.ID, Month, TOM, TOC, TN)
+tm.nut    <- droplevels(subset(ss.tm.nut, Month != "July_2025"))  # no nutrients in July 2025
+```
+
+~PCA PLOTS~ (water survey)
+
+```{r pca}
+pca.df$mat_group   <- factor(pca.df$mat, levels = c(0, 1), labels = c("No mats", "Mats"))
+pca.df$month_group <- factor(pca.df$month, levels = c("Mar_2023", "June_2023", "July_2023"),
+                             labels = c("March", "June", "July"))
+pca.df$water_group <- factor(pca.df$water, levels = c("sound", "lagoon", "channel", "river estuary"),
+                             labels = c("S", "L", "C", "RE"))
+
+env <- c("sal", "pH", "RDO.Sat", "temp", "DOC")       # salinity stands in for cond & TDS
+pca <- prcomp(pca.df[, env], scale. = TRUE)
+
+pca_panel <- function(grp, title) {
+  fviz_pca_biplot(pca, geom.ind = "point", habillage = grp, addEllipses = FALSE,
+                  label = "none", col.var = "black", pointsize = 3, alpha.ind = 0.8,
+                  legend.title = title, title = "") +
+    theme_minimal(base_size = 12)
+}
+
+p.month <- pca_panel(pca.df$month_group, "Month")
+p.mat   <- pca_panel(pca.df$mat_group,   "Mat presence")
+p.water <- pca_panel(pca.df$water_group, "Water type")   # descriptive only (channel n = 1)
+
+fig.pca <- plot_grid(p.month, p.mat, p.water, nrow = 1, labels = c("A", "B", "C"))
+fig.pca
+save_fig(fig.pca, "final2.pca.pdf", 15, 5, device = cairo_pdf)
+```
+
+~BAR PLOTS~ (Class level)
+
+```{r bar plots}
+rare_lab  <- "Rare taxa (< 1%)"
+unass_lab <- "Unassigned at Class level"
+
+make_class_data <- function(ps, vars, rare_cut = 0.01) {
+  keys <- c("Sample", vars, "Class")
+  df <- ps %>% tax_glom("Class", NArm = FALSE) %>%
+    transform_sample_counts(function(x) x / sum(x)) %>% psmelt()
+  df$Class <- ifelse(is.na(df$Class), unass_lab, df$Class)
+  df <- df %>% group_by(across(all_of(keys))) %>%
+    summarise(Abundance = sum(Abundance), .groups = "drop")
+  if (!is.null(rare_cut)) {
+    keep <- df %>% group_by(Class) %>% summarise(m = mean(Abundance)) %>%
+      filter(m >= rare_cut) %>% pull(Class)
+    df <- df %>% mutate(Class = ifelse(Class %in% keep, Class, rare_lab)) %>%
+      group_by(across(all_of(keys))) %>%
+      summarise(Abundance = sum(Abundance), .groups = "drop")
+  }
+  df
+}
+
+bar_data <- list(
+  IE = list(rare = make_class_data(ie.ps, c("Site", "Sample.Type", "MatID"), 0.01),
+            all  = make_class_data(ie.ps, c("Site", "Sample.Type", "MatID"), NULL)),
+  DI = list(rare = make_class_data(di.ps, "Diel_Time", 0.01),
+            all  = make_class_data(di.ps, "Diel_Time", NULL)),
+  SM = list(rare = make_class_data(sm.ps, c("Site", "Month"), 0.01),
+            all  = make_class_data(sm.ps, c("Site", "Month"), NULL)))
+
+# ---- colours, shared across experiments ----
+distinct_palette <- c(
+  "#1f78b4", "#FF69B4", "#33a02c", "#ff7f00", "#984ea3", "#e41a1c",
+  "#4ea3d9", "#b07cc6", "#66c2a5", "#a65628", "#f781bf", "#238b45",
+  "#6a3d9a", "#e6ab02", "#00a6d6", "#d95f02", "#8c6bb1", "#41ae76",
+  "#fb6a4a", "#377eb8", "#cab2d6", "#b15928", "#74c476", "#e7298a",
+  "#ffd92f", "#006d2c", "#a6cee3", "#d4b9da", "#ff9933", "#7b3294")
+special_colors <- setNames(c("grey70", "darkblue"), c(rare_lab, unass_lab))
+kept_taxa  <- sort(setdiff(unique(unlist(map(bar_data, ~ .x$rare$Class))), names(special_colors)))
+all_taxa   <- sort(setdiff(unique(unlist(map(bar_data, ~ .x$all$Class))),  names(special_colors)))
+rest_taxa  <- setdiff(all_taxa, kept_taxa)
+pal        <- rep(distinct_palette, length.out = length(kept_taxa) + length(rest_taxa))
+class_cols <- c(setNames(pal, c(kept_taxa, rest_taxa)), special_colors)
+
+order_classes <- function(x) {
+  present <- unique(x)
+  factor(x, levels = c(sort(setdiff(present, names(special_colors))),
+                       intersect(c(unass_lab, rare_lab), present)))
+}
+nice_lab  <- function(z) gsub("_", " ", z)
+bar_theme <- theme_classic(base_size = 11) + theme(legend.key.size = unit(0.35, "cm"))
+
+# (1) and (2): mean relative abundance per group
+plot_mean <- function(df, x, facet = NULL, xlab = x, title, legend_cols = 1) {
+  d <- df %>% group_by(across(all_of(c(facet, x, "Class")))) %>%
+    summarise(Abundance = mean(Abundance), .groups = "drop") %>%
+    mutate(Class = order_classes(Class))
+  p <- ggplot(d, aes(.data[[x]], Abundance, fill = Class)) +
+    geom_col(width = 0.8) +
+    scale_fill_manual(values = class_cols) +
+    scale_x_discrete(labels = nice_lab) +
+    scale_y_continuous(labels = scales::percent, expand = c(0, 0)) +
+    labs(x = xlab, y = "Mean relative abundance", title = title) +
+    guides(fill = guide_legend(ncol = legend_cols)) + bar_theme
+  if (!is.null(facet))
+    p <- p + facet_grid(reformulate(facet), scales = "free_x", space = "free_x")
+  p
+}
+
+# (3): every sample its own bar
+plot_samples <- function(df, cols, rows = NULL, order_by = NULL, title) {
+  if (!is.null(order_by))
+    df$Sample <- factor(df$Sample, levels = unique(df$Sample[order(df[[order_by]], df$Sample)]))
+  df <- df %>% mutate(Class = order_classes(Class))
+  f  <- as.formula(paste(if (is.null(rows)) "." else rows, "~", paste(cols, collapse = " + ")))
+  ggplot(df, aes(Sample, Abundance, fill = Class)) +
+    geom_col(width = 0.9) +
+    facet_grid(f, scales = "free_x", space = "free_x",
+               labeller = labeller(.default = function(z) gsub("_", "\n", z))) +
+    scale_fill_manual(values = class_cols) +
+    scale_y_continuous(labels = scales::percent, expand = c(0, 0)) +
+    labs(x = NULL, y = "Relative abundance", title = title) +
+    bar_theme + theme(axis.text.x = element_text(angle = 90, vjust = 0.5, hjust = 1, size = 7))
+}
+
+bar_plots <- list(
+  IE = list(
+    rare    = plot_mean(bar_data$IE$rare, "Sample.Type", facet = "Site", xlab = NULL,
+                        title = "Internal/External – Class (rare <1% grouped)"),
+    all     = plot_mean(bar_data$IE$all,  "Sample.Type", facet = "Site", xlab = NULL,
+                        title = "Internal/External – Class (all taxa)", legend_cols = 3),
+    samples = plot_samples(bar_data$IE$rare, cols = c("Site", "Sample.Type"), order_by = "MatID",
+                           title = "Internal/External – Class, all samples (rare <1% grouped)")),
+  DI = list(
+    rare    = plot_mean(bar_data$DI$rare, "Diel_Time", xlab = "Diel time point",
+                        title = "Diel – Class (rare <1% grouped)"),
+    all     = plot_mean(bar_data$DI$all,  "Diel_Time", xlab = "Diel time point",
+                        title = "Diel – Class (all taxa)", legend_cols = 3),
+    samples = plot_samples(bar_data$DI$rare, cols = "Diel_Time",
+                           title = "Diel – Class, all samples (rare <1% grouped)")),
+  SM = list(
+    rare    = plot_mean(bar_data$SM$rare, "Month", facet = "Site", xlab = NULL,
+                        title = "Seasonal – Class (rare <1% grouped)") +
+                theme(axis.text.x = element_text(angle = 45, hjust = 1)),
+    all     = plot_mean(bar_data$SM$all,  "Month", facet = "Site", xlab = NULL,
+                        title = "Seasonal – Class (all taxa)", legend_cols = 3) +
+                theme(axis.text.x = element_text(angle = 45, hjust = 1)),
+    samples = plot_samples(bar_data$SM$rare, cols = "Month", rows = "Site",
+                           title = "Seasonal – Class, all samples (rare <1% grouped)")))
+
+walk(bar_plots, ~ walk(.x, print))
+
+save_fig(bar_plots$IE$rare,    "ie_class_rare.pdf",          7,  5)
+save_fig(bar_plots$IE$all,     "ie_class_all.pdf",           14, 7)
+save_fig(bar_plots$IE$samples, "ie_class_samples.pdf",       11, 5)
+save_fig(bar_plots$DI$rare,    "diel_class_rare.pdf",        8,  5)
+save_fig(bar_plots$DI$all,     "diel_class_all.pdf",         14, 7)
+save_fig(bar_plots$DI$samples, "diel_class_samples.pdf",     13, 5)
+save_fig(bar_plots$SM$rare,    "seasonal_class_rare.pdf",    10, 7)
+save_fig(bar_plots$SM$all,     "seasonal_class_all.pdf",     16, 8)
+save_fig(bar_plots$SM$samples, "seasonal_class_samples.pdf", 18, 7)
+```
+
+~ALPHA PLOTS~
+
+```{r alpha helper}
+alpha_df <- function(ps) {
+  a <- estimate_richness(ps, measures = c("Observed", "Shannon", "InvSimpson"))
+  a$Evenness <- a$Shannon / log(a$Observed)          # Pielou's evenness
+  a$Sample <- sample_names(ps)
+  a
+}
+```
+
+Internal/External (unrarefied): A = evenness, B = observed interaction
+
+```{r alpha IE}
+ie_meta <- data.frame(sample_data(ie.ps)) |>
+  mutate(Sample = rownames(data.frame(sample_data(ie.ps)))) |>
+  select(Sample, Site, Sample.Type, MatID)
+ie_alpha_unrare <- left_join(alpha_df(ie.ps), ie_meta, by = "Sample")
+
+site_cols <- c("SB" = "green4", "TM" = "purple1")
+type_cols <- c("Internal" = "pink2", "External" = "steelblue4")
+
+lmm.ie.even <- lmer(Evenness ~ Site * Sample.Type + (1 | MatID), data = ie_alpha_unrare)
+lmm.ie.obs  <- lmer(Observed ~ Site * Sample.Type + (1 | MatID), data = ie_alpha_unrare)
+p_type <- anova(lmm.ie.even)["Sample.Type", "Pr(>F)"]
+p_int  <- anova(lmm.ie.obs)["Site:Sample.Type", "Pr(>F)"]
+
+stars_ie <- function(p) ifelse(p < 0.001, "***", ifelse(p < 0.01, "**",
+                        ifelse(p < 0.05, "*", paste0("p = ", sprintf("%.2f", p)))))
+
+even_ct <- as.data.frame(pairs(emmeans(lmm.ie.even, ~ Sample.Type | Site)))
+even_ct$x     <- as.numeric(factor(even_ct$Site, levels = levels(ie_alpha_unrare$Site)))
+even_ct$label <- stars_ie(even_ct$p.value)
+y_br  <- max(ie_alpha_unrare$Evenness) + 0.006
+y_top <- y_br + 0.015
+
+# ---- A: Evenness ----
+p_even_box <- ggplot(ie_alpha_unrare, aes(Site, Evenness, fill = Sample.Type)) +
+  geom_blank() +
+  annotate("rect", xmin = 0.5, xmax = 1.5, ymin = -Inf, ymax = Inf, fill = site_cols["SB"], alpha = 0.15) +
+  annotate("rect", xmin = 1.5, xmax = 2.5, ymin = -Inf, ymax = Inf, fill = site_cols["TM"], alpha = 0.15) +
+  geom_boxplot(position = position_dodge(width = 0.8), width = 0.6, outlier.shape = NA, alpha = 0.9) +
+  geom_point(position = position_jitterdodge(jitter.width = 0.12, dodge.width = 0.8),
+             size = 2, alpha = 0.8, shape = 21, colour = "black") +
+  geom_segment(data = even_ct, aes(x = x - 0.2, xend = x + 0.2, y = y_br, yend = y_br), inherit.aes = FALSE) +
+  geom_segment(data = even_ct, aes(x = x - 0.2, xend = x - 0.2, y = y_br, yend = y_br - 0.003), inherit.aes = FALSE) +
+  geom_segment(data = even_ct, aes(x = x + 0.2, xend = x + 0.2, y = y_br, yend = y_br - 0.003), inherit.aes = FALSE) +
+  geom_text(data = even_ct, aes(x = x, y = y_br + 0.004, label = label), inherit.aes = FALSE, size = 4) +
+  scale_fill_manual(values = type_cols) +
+  scale_y_continuous(limits = c(0.8, y_top), breaks = seq(0.8, 1, 0.05),
+                     expand = expansion(mult = c(0, 0.02))) +
+  labs(x = "Site", y = "Pielou's Evenness", fill = NULL, title = "A",
+       subtitle = paste0("Sample type: p = ", sprintf("%.3f", p_type))) +
+  theme_classic(base_size = 12)
+
+# ---- B: Observed crossover ----
+obs_sum <- ie_alpha_unrare |>
+  group_by(Site, Sample.Type) |>
+  summarise(mean = mean(Observed), se = sd(Observed) / sqrt(n()), .groups = "drop")
+dodge <- position_dodge(width = 0.15)
+
+p_obs <- ggplot() +
+  geom_line(data = ie_alpha_unrare, aes(Sample.Type, Observed, group = MatID, colour = Site),
+            alpha = 0.25, linewidth = 0.4) +
+  geom_point(data = ie_alpha_unrare, aes(Sample.Type, Observed, colour = Site), alpha = 0.35, size = 1.5) +
+  geom_line(data = obs_sum, aes(Sample.Type, mean, group = Site, colour = Site), linewidth = 1.2, position = dodge) +
+  geom_errorbar(data = obs_sum, aes(Sample.Type, ymin = mean - se, ymax = mean + se, colour = Site),
+                width = 0.08, linewidth = 0.8, position = dodge) +
+  geom_point(data = obs_sum, aes(Sample.Type, mean, colour = Site), size = 3.5, position = dodge) +
+  scale_colour_manual(values = site_cols) +
+  scale_y_continuous(limits = c(1000, 3500), breaks = seq(1000, 3500, 500),
+                     expand = expansion(mult = c(0, 0.02))) +
+  labs(x = NULL, y = "Observed ASV Richness", colour = "Site", title = "B",
+       subtitle = paste0("Site × Sample type: p = ", sprintf("%.3f", p_int))) +
+  theme_classic(base_size = 12)
+
+ie_alpha_fig <- plot_grid(p_even_box, p_obs, ncol = 2, align = "h", axis = "tb")
+ie_alpha_fig
+save_fig(ie_alpha_fig, "ie_alpha_diversity_fig.pdf", 10, 6)
+```
+
+Seasonal (rarefied 25,000 reads, 100-draw average) ~ slow the first time, then cached
+
+```{r alpha seasonal data}
+sm_alpha_rare100 <- readRDS("sm_alpha_rare100.rds")
+
+sm_meta <- data.frame(sample_data(sm.ps)) |>
+  mutate(Sample = rownames(data.frame(sample_data(sm.ps)))) |>
+  select(Sample, Site, Month)
+
+sm_alpha_rare100 <- left_join(sm_alpha_rare100, sm_meta, by = "Sample") |>
+  mutate(Month = factor(Month, levels = month_levels), Site = factor(Site),
+         expShannon = exp(Shannon))
+
+d2 <- droplevels(subset(sm_alpha_rare100, Month %in% both_months))  # two-way: SB + TM, Oct 2023 – Aug 2024
+d1 <- droplevels(subset(sm_alpha_rare100, Site == "TM"))            # TM only, Jun 2023 – Jul 2025
+```
+
+```{r alpha seasonal plot functions}
+site_cols <- c(SB = "green4", TM = "purple1")
+cs <- list(Site = "contr.sum", Month = "contr.sum")
+metrics <- c(Observed   = "Observed richness (ASVs)",
+             Evenness   = "Pielou's evenness (J')",
+             expShannon = "Shannon diversity, exp(H')",
+             InvSimpson = "Inverse Simpson diversity")
+
+fmt_p     <- function(p) ifelse(p < 0.001, "p < 0.001", sprintf("p = %.3f", p))
+stars     <- function(p) ifelse(p < 0.001, "***", ifelse(p < 0.01, "**", "*"))
+month_lab <- function(z) paste0(substr(z, 1, 3), "\n", sub(".*_", "", z))
+
+# month higher than EVERY other month -> "> all"; remaining significant pairs -> brackets
+split_pairs <- function(g1, g2, est, p, n_levels) {
+  df <- tibble(g1, g2, est, p) |> filter(p < 0.05)
+  if (nrow(df) == 0) return(list(top = character(0), br = df))
+  df   <- mutate(df, hi = ifelse(est > 0, g1, g2))
+  wins <- table(df$hi)
+  top  <- names(wins)[wins == n_levels - 1]
+  list(top = top, br = filter(df, !hi %in% top))
+}
+
+make_panel <- function(df, m, ylab, subtitle, twoway, top = character(0), br = NULL, site_br = NULL) {
+  y <- df[[m]]; step <- diff(range(y)) * 0.08; lev <- levels(df$Month)
+  mon_max <- tapply(y, df$Month, max); ytop <- max(y) + step * 1.3; ann <- list()
+  if (length(top))
+    ann <- c(ann, list(annotate("text", x = match(top, lev), y = mon_max[top] + step,
+                                label = "> all", size = 3, fontface = "bold")))
+  if (!is.null(br) && nrow(br)) {
+    br <- br |> mutate(x1 = pmin(match(g1, lev), match(g2, lev)),
+                       x2 = pmax(match(g1, lev), match(g2, lev))) |> arrange(x2 - x1)
+    for (i in seq_len(nrow(br))) {
+      yy <- max(y) + step * (i + 0.5)
+      ann <- c(ann, list(
+        annotate("segment", x = br$x1[i], xend = br$x2[i], y = yy, yend = yy, linewidth = 0.4),
+        annotate("segment", x = c(br$x1[i], br$x2[i]), xend = c(br$x1[i], br$x2[i]),
+                 y = yy, yend = yy - step * 0.3, linewidth = 0.4),
+        annotate("text", x = (br$x1[i] + br$x2[i]) / 2, y = yy + step * 0.25,
+                 label = stars(br$p[i]), size = 3.5)))
+    }
+    ytop <- max(ytop, max(y) + step * (nrow(br) + 1.3))
+  }
+  if (!is.null(site_br) && nrow(site_br)) {
+    for (i in seq_len(nrow(site_br))) {
+      x <- match(site_br$Month[i], lev); yy <- mon_max[site_br$Month[i]] + step * 0.6
+      ann <- c(ann, list(
+        annotate("segment", x = x - 0.2, xend = x + 0.2, y = yy, yend = yy, linewidth = 0.4),
+        annotate("segment", x = c(x - 0.2, x + 0.2), xend = c(x - 0.2, x + 0.2),
+                 y = yy, yend = yy - step * 0.3, linewidth = 0.4),
+        annotate("text", x = x, y = yy + step * 0.25, label = stars(site_br$p[i]), size = 3.5)))
+    }
+  }
+  p <- ggplot(df, aes(Month, .data[[m]]))
+  if (twoway) {
+    p <- p +
+      geom_boxplot(aes(fill = Site), position = position_dodge(0.8), width = 0.65,
+                   outlier.shape = NA, alpha = 0.35, colour = "grey35") +
+      geom_point(aes(fill = Site), shape = 21, size = 1.8, colour = "white", stroke = 0.4,
+                 position = position_jitterdodge(jitter.width = 0.15, dodge.width = 0.8, seed = 1))
+  } else {
+    p <- p +
+      geom_boxplot(fill = site_cols["TM"], width = 0.6, outlier.shape = NA, alpha = 0.35, colour = "grey35") +
+      geom_point(fill = site_cols["TM"], shape = 21, size = 1.8, colour = "white", stroke = 0.4,
+                 position = position_jitter(width = 0.12, seed = 1))
+  }
+  p + ann +
+    geom_blank(data = data.frame(Month = lev[1], yy = ytop), aes(Month, yy), inherit.aes = FALSE) +
+    scale_fill_manual(values = site_cols) +
+    scale_x_discrete(labels = month_lab) +
+    labs(x = NULL, y = ylab, fill = "Site", subtitle = subtitle) +
+    theme_classic(base_size = 11) +
+    theme(plot.subtitle = element_text(size = 8.5, colour = "grey30"), legend.position = "none")
+}
+
+# stats behind each two-way panel (ANOVA Type III; Evenness = ART)
+twoway_info <- function(m) {
+  if (m == "Evenness") {
+    fit <- art(Evenness ~ Site * Month, data = d2)
+    a <- anova(fit); p <- setNames(a$`Pr(>F)`, as.character(a$Term))
+  } else {
+    fit <- aov(reformulate("Site * Month", m), data = d2, contrasts = cs)
+    a <- Anova(fit, type = 3); p <- setNames(a$`Pr(>F)`, rownames(a))
+  }
+  sub <- sprintf("Site %s; Sampling time %s; Site x Sampling time %s",
+                 fmt_p(p["Site"]), fmt_p(p["Month"]), fmt_p(p["Site:Month"]))
+  top <- character(0); site_br <- NULL
+  if (p["Site:Month"] < 0.05) {
+    if (m == "Evenness") {
+      con <- as.data.frame(art.con(fit, "Site:Month", adjust = "none"))
+      con <- con[grepl("^SB,(.*) - TM,\\1$", con$contrast), ]
+      site_br <- tibble(Month = sub("^SB,(.*) - TM,.*$", "\\1", con$contrast),
+                        p = p.adjust(con$p.value, "holm"))
+    } else {
+      con <- as.data.frame(test(pairs(emmeans(fit, ~ Site | Month)), by = NULL, adjust = "holm"))
+      site_br <- tibble(Month = as.character(con$Month), p = con$p.value)
+    }
+    site_br <- filter(site_br, p < 0.05)
+  } else if (p["Month"] < 0.05) {
+    con <- as.data.frame(pairs(emmeans(fit, ~ Month)))
+    g   <- str_split_fixed(as.character(con$contrast), " - ", 2)
+    top <- split_pairs(g[, 1], g[, 2], con$estimate, con$p.value, nlevels(d2$Month))$top
+  }
+  list(sub = sub, top = top, site_br = site_br)
+}
+
+# stats behind each one-way TM panel (ANOVA + Tukey; Evenness = Kruskal-Wallis + Dunn/Holm)
+oneway_info <- function(m) {
+  if (m == "Evenness") {
+    kw  <- kruskal.test(Evenness ~ Month, data = d1)
+    sub <- sprintf("Kruskal-Wallis chi2(%d) = %.2f, %s", kw$parameter, kw$statistic, fmt_p(kw$p.value))
+    dn  <- dunnTest(Evenness ~ Month, data = d1, method = "holm")$res
+    g   <- str_split_fixed(dn$Comparison, " - ", 2)
+    sp  <- split_pairs(g[, 1], g[, 2], dn$Z, dn$P.adj, nlevels(d1$Month))
+  } else {
+    fit <- aov(reformulate("Month", m), data = d1)
+    s   <- summary(fit)[[1]]
+    sub <- sprintf("ANOVA F(%d,%d) = %.2f, %s", s$Df[1], s$Df[2], s$`F value`[1], fmt_p(s$`Pr(>F)`[1]))
+    con <- as.data.frame(pairs(emmeans(fit, ~ Month)))
+    g   <- str_split_fixed(as.character(con$contrast), " - ", 2)
+    sp  <- split_pairs(g[, 1], g[, 2], con$estimate, con$p.value, nlevels(d1$Month))
+  }
+  list(sub = sub, top = sp$top, br = sp$br)
+}
+```
+
+```{r alpha seasonal figures}
+# ---- two-way (SB vs TM, Oct 2023 – Aug 2024) ----
+p2 <- imap(metrics, function(ylab, m) {
+  i <- twoway_info(m)
+  make_panel(d2, m, ylab, i$sub, twoway = TRUE, top = i$top, site_br = i$site_br)
+})
+p2[[1]] <- p2[[1]] + theme(legend.position = "top")
+fig_2w <- plot_grid(plotlist = p2, ncol = 2, labels = "AUTO", align = "hv", axis = "tblr")
+fig_2w
+save_fig(fig_2w, "seasonal_alpha_twoway.pdf", 10, 8.5)
+
+# ---- one-way (TM, Jun 2023 – Jul 2025) ----
+p1 <- imap(metrics, function(ylab, m) {
+  i <- oneway_info(m)
+  make_panel(d1, m, ylab, i$sub, twoway = FALSE, top = i$top, br = i$br)
+})
+fig_1w <- plot_grid(plotlist = p1, ncol = 2, labels = "AUTO", align = "hv", axis = "tblr")
+fig_1w
+save_fig(fig_1w, "seasonal_alpha_TM_oneway.pdf", 12, 9)
+```
+
+~BETA PLOTS~ (CLR + Euclidean PCoA; IE & diel = filt set, seasonal = rare set)
+
+```{r beta run_beta}
+# CLR + Aitchison distance, dispersion, PERMANOVA (needed for the IE and diel labels)
+run_beta <- function(ps, rhs, disp, by = "terms", blocks = NULL, plots = NULL, n_perm = 9999) {
+  otu <- as(otu_table(ps), "matrix"); if (taxa_are_rows(ps)) otu <- t(otu)
+  md  <- data.frame(sample_data(ps))[rownames(otu), , drop = FALSE]
+  clr <- log(otu + 1); clr <- clr - rowMeans(clr)
+  d   <- vegdist(clr, method = "euclidean")
+  perms <- n_perm
+  if (!is.null(blocks)) perms <- how(blocks = md[[blocks]], nperm = n_perm)
+  if (!is.null(plots))  perms <- how(plots = Plots(strata = md[[plots]], type = "free"),
+                                     within = Within(type = "none"), nperm = n_perm)
+  disp_res <- map(setNames(disp, disp), function(v) {
+    set.seed(123); permutest(betadisper(d, factor(md[[v]]), bias.adjust = TRUE), permutations = n_perm)
+  })
+  set.seed(123)
+  perm <- adonis2(as.formula(paste("d ~", rhs)), data = md, permutations = perms, by = by)
+  list(dist = d, md = md, disp = disp_res, permanova = perm)
+}
+
+ie_beta_filt <- list(
+  within = run_beta(sets$ie$filt, "Site * Sample.Type", disp = c("Site", "Sample.Type"), blocks = "MatID"),
+  site   = run_beta(sets$ie$filt, "Site", disp = "Site", plots = "MatID"))
+di_beta_filt <- run_beta(sets$di$filt, "Diel_Time", disp = "Diel_Time")
+```
+
+```{r beta IE}
+make_ie_pcoa <- function(ps, beta, title = NULL) {
+  otu <- as(otu_table(ps), "matrix"); if (taxa_are_rows(ps)) otu <- t(otu)
+  md  <- data.frame(sample_data(ps))[rownames(otu), , drop = FALSE]
+  clr <- log(otu + 1); clr <- clr - rowMeans(clr)
+  pcoa    <- ape::pcoa(vegdist(clr, method = "euclidean"))
+  percent <- round(pcoa$values$Relative_eig * 100, 1)
+  df <- cbind(data.frame(PCoA1 = pcoa$vectors[, 1], PCoA2 = pcoa$vectors[, 2]), md)
+  hulls <- df %>% group_by(Site) %>% slice(chull(PCoA1, PCoA2))
+  s  <- as.data.frame(beta$site$permanova)["Site", ]
+  st <- as.data.frame(beta$within$permanova)["Sample.Type", ]
+  perm_label <- sprintf("Site: R² = %.3f, p = %.3f\nSample type: R² = %.3f, p = %.3f",
+                        s$R2, s$`Pr(>F)`, st$R2, st$`Pr(>F)`)
+  ggplot(df, aes(PCoA1, PCoA2)) +
+    geom_polygon(data = hulls, aes(group = Site, fill = Site), alpha = 0.2, color = NA) +
+    geom_line(aes(group = MatID), color = "grey60", linewidth = 0.4) +
+    geom_point(aes(color = Sample.Type), size = 3.5, alpha = 0.9) +
+    scale_color_manual(values = c("pink2", "steelblue4"), name = "Sample type") +
+    scale_fill_manual(values = c("green4", "purple1"), name = "Site") +
+    annotate("text", x = Inf, y = Inf, hjust = 1.05, vjust = 1.3, size = 3, label = perm_label) +
+    labs(title = title, x = paste0("PCoA 1 (", percent[1], "%)"), y = paste0("PCoA 2 (", percent[2], "%)")) +
+    theme_classic(base_size = 12) + theme(plot.title = element_text(face = "bold", size = 12))
+}
+
+ie.pcoa <- make_ie_pcoa(sets$ie$filt, ie_beta_filt, "Internal/External")
+ie.pcoa
+save_fig(ie.pcoa, "IE_PCoA.pdf", 6.5, 5)
+```
+ignore this one not using!
+```{r beta diel}
+make_diel_pcoa <- function(ps, beta, title = NULL) {
+  otu <- as(otu_table(ps), "matrix"); if (taxa_are_rows(ps)) otu <- t(otu)
+  md  <- data.frame(sample_data(ps))[rownames(otu), , drop = FALSE]
+  md$Diel_Time <- factor(md$Diel_Time)
+  clr <- log(otu + 1); clr <- clr - rowMeans(clr)
+  pcoa    <- ape::pcoa(vegdist(clr, method = "euclidean"))
+  percent <- round(pcoa$values$Relative_eig * 100, 1)
+  df <- cbind(data.frame(PCoA1 = pcoa$vectors[, 1], PCoA2 = pcoa$vectors[, 2]), md)
+  hulls <- df %>% group_by(Diel_Time) %>% slice(chull(PCoA1, PCoA2))
+  p <- as.data.frame(beta$permanova)["Diel_Time", ]
+  ggplot(df, aes(PCoA1, PCoA2, color = Diel_Time)) +
+    geom_polygon(data = hulls, aes(group = Diel_Time, fill = Diel_Time), alpha = 0.12, color = NA, show.legend = FALSE) +
+    geom_point(size = 3.5, alpha = 0.9) +
+    scale_color_viridis_d(option = "plasma", end = 0.9, name = "Diel time") +
+    scale_fill_viridis_d(option = "plasma", end = 0.9) +
+    annotate("text", x = Inf, y = Inf, hjust = 1.05, vjust = 1.5, size = 3,
+             label = sprintf("Diel time: R² = %.3f, p = %.3f", p$R2, p$`Pr(>F)`)) +
+    labs(title = title, x = paste0("PCoA 1 (", percent[1], "%)"), y = paste0("PCoA 2 (", percent[2], "%)")) +
+    theme_classic(base_size = 12) + theme(plot.title = element_text(face = "bold", size = 12))
+}
+
+diel.pcoa <- make_diel_pcoa(sets$di$filt, di_beta_filt, "Diel")
+diel.pcoa
+save_fig(diel.pcoa, "Diel_PCoA.pdf", 6.5, 5)
+```
+
+```{r beta seasonal}
+month_cols <- setNames(viridisLite::viridis(length(month_levels), option = "turbo", end = 0.95), month_levels)
+month_labs <- gsub("_", " ", month_levels)
+
+pcoa_df <- function(ps) {
+  otu <- as(otu_table(ps), "matrix"); if (taxa_are_rows(ps)) otu <- t(otu)
+  md  <- data.frame(sample_data(ps))[rownames(otu), , drop = FALSE]
+  md$Month <- factor(md$Month, levels = month_levels)
+  clr <- log(otu + 1); clr <- clr - rowMeans(clr)
+  pcoa <- ape::pcoa(vegdist(clr, method = "euclidean"))
+  list(df  = cbind(data.frame(PCoA1 = pcoa$vectors[, 1], PCoA2 = pcoa$vectors[, 2]), md),
+       pct = round(pcoa$values$Relative_eig * 100, 1))
+}
+base_theme <- theme_classic(base_size = 12) + theme(plot.title = element_text(face = "bold", size = 12))
+
+# ---- A: both sites ----
+a <- pcoa_df(sets$both$rare)
+hulls <- a$df %>% group_by(Site) %>% slice(chull(PCoA1, PCoA2))
+p_both <- ggplot(a$df, aes(PCoA1, PCoA2)) +
+  geom_polygon(data = hulls, aes(group = Site, fill = Site), alpha = 0.15, color = NA) +
+  geom_point(aes(color = Month, shape = Site), size = 3.2, alpha = 0.9) +
+  scale_fill_manual(values = c(SB = "green4", TM = "purple1"), name = "Site") +
+  scale_color_manual(values = month_cols, labels = month_labs, limits = month_levels,
+                     drop = FALSE, name = "Sampling time") +
+  labs(title = "SB vs TM", x = paste0("PCoA 1 (", a$pct[1], "%)"), y = paste0("PCoA 2 (", a$pct[2], "%)")) +
+  base_theme
+
+# ---- B: TM time series ----
+b <- pcoa_df(sets$tm$rare)
+p_tm <- ggplot(b$df, aes(PCoA1, PCoA2, color = Month)) +
+  geom_point(size = 3.2, alpha = 0.9, shape = 17) +
+  scale_color_manual(values = month_cols, labels = month_labs, drop = FALSE, name = "Sampling time") +
+  labs(title = "TM time series", x = paste0("PCoA 1 (", b$pct[1], "%)"), y = paste0("PCoA 2 (", b$pct[2], "%)")) +
+  base_theme
+
+ss.pcoa.panel <- plot_grid(p_both + theme(legend.position = "none"),
+                           p_tm   + theme(legend.position = "none"),
+                           cowplot::get_legend(p_both),
+                           nrow = 1, rel_widths = c(1, 1, 0.35), labels = c("A", "B", ""))
+ss.pcoa.panel
+save_fig(ss.pcoa.panel, "Seasonal_PCoA.pdf", 12, 5)
+```
+
+~NUTRIENT PLOTS~
+
+```{r nutrients IE TOC}
+ie.site.bg <- data.frame(Site = c("SB", "TM"), xmin = c(-Inf, 1.5), xmax = c(1.5, Inf))
+
+p.toc <- ggplot(subset(ie.nut, !is.na(TOC)), aes(Site, TOC, fill = Sample.Type)) +
+  geom_rect(data = ie.site.bg, aes(xmin = xmin, xmax = xmax, ymin = -Inf, ymax = Inf),
+            fill = c("green4", "purple1"), alpha = 0.15, inherit.aes = FALSE) +
+  geom_boxplot(position = position_dodge(width = 0.75), outlier.shape = NA, alpha = 0.6) +
+  geom_point(position = position_jitterdodge(jitter.width = 0.1, dodge.width = 0.75), size = 2, shape = 21) +
+  scale_fill_manual(values = c(Internal = "pink2", External = "steelblue4"), name = NULL) +
+  labs(x = NULL, y = "TOC (%)") +
+  theme_classic(base_size = 12)
+p.toc
+save_fig(p.toc, "IE_TOC.pdf", 4.5, 4)
+```
+
+```{r nutrients diel TOM}
+diel.cols   <- c("#3B6FB6", "#7B4FA0", "#D45D9A", "#F28C38", "#D45D9A", "#7B4FA0", "#3B6FB6")
+dunn.di.tom <- dunn_test(di.nut, TOM ~ Diel_Time, p.adjust.method = "holm") |>
+  add_xy_position(x = "Diel_Time")
+
+p.di.tom <- ggplot(di.nut, aes(Diel_Time, TOM, fill = Diel_Time)) +
+  geom_boxplot(outlier.shape = NA, alpha = 0.6) +
+  geom_jitter(width = 0.1, size = 2, shape = 21) +
+  stat_pvalue_manual(subset(dunn.di.tom, p.adj < 0.05), label = "p.adj.signif",
+                     tip.length = 0.01, hide.ns = TRUE, inherit.aes = FALSE) +
+  scale_fill_manual(values = diel.cols, guide = "none") +
+  scale_y_continuous(breaks = 0:6) +
+  coord_cartesian(ylim = c(0, 6)) +
+  labs(x = "Diel time point", y = "TOM (%)") +
+  theme_classic(base_size = 12)
+p.di.tom
+save_fig(p.di.tom, "Diel_TOM.pdf", 5.5, 4)
+```
+
+```{r nutrients seasonal}
+site.cols <- c(SB = "green4", TM = "purple1")
+mlab <- c(June_2023 = "Jun\n2023", July_2023 = "Jul\n2023", October_2023 = "Oct\n2023",
+          December_2023 = "Dec\n2023", February_2024 = "Feb\n2024", April_2024 = "Apr\n2024",
+          June_2024 = "Jun\n2024", August_2024 = "Aug\n2024")
+pd  <- position_dodge(0.8)
+brk <- function(g1, g2, y) data.frame(group1 = g1, group2 = g2, label = "*", y.position = y)
+
+ss_box <- function(df, y, ylab) {
+  ggplot(df, aes(Month, .data[[y]], fill = Site)) +
+    geom_boxplot(position = pd, outlier.shape = NA, alpha = 0.6, width = 0.7) +
+    geom_point(position = position_jitterdodge(jitter.width = 0.1, dodge.width = 0.8), shape = 21, size = 1.8) +
+    scale_fill_manual(values = site.cols, name = NULL) +
+    scale_x_discrete(labels = mlab) +
+    labs(x = NULL, y = ylab) +
+    theme_classic(base_size = 11)
+}
+
+## A: both sites, log(TOM)
+tom.both <- subset(ss.both.nut, !is.na(TOM)); tom.both$logTOM <- log(tom.both$TOM)
+yA <- max(tom.both$logTOM)
+pA <- ss_box(tom.both, "logTOM", "log(TOM %)") +
+  stat_pvalue_manual(brk("April_2024", "August_2024", yA + 0.15),
+                     label = "label", tip.length = 0.01, inherit.aes = FALSE) +
+  labs(subtitle = "Site: F₁,₄₆ = 25.35, p < 0.001;  Month: F₅,₄₆ = 3.20, p = 0.015") +
+  theme(legend.position = "top")
+
+## B: TM only, log(TOM)
+tom.tm <- subset(tm.nut, !is.na(TOM)); tom.tm$logTOM <- log(tom.tm$TOM)
+yB <- max(tom.tm$logTOM)
+brB <- rbind(brk("June_2023", "July_2023",      yB + 0.15),
+             brk("July_2023", "December_2023",  yB + 0.35),
+             brk("July_2023", "April_2024",     yB + 0.55),
+             brk("February_2024", "April_2024", yB + 0.75),
+             brk("April_2024", "August_2024",   yB + 0.95))
+pB <- ggplot(tom.tm, aes(Month, logTOM)) +
+  geom_boxplot(fill = site.cols["TM"], outlier.shape = NA, alpha = 0.6, width = 0.6) +
+  geom_jitter(width = 0.1, shape = 21, size = 1.8, fill = site.cols["TM"]) +
+  stat_pvalue_manual(brB, label = "label", tip.length = 0.01) +
+  scale_x_discrete(labels = mlab) +
+  labs(x = NULL, y = "log(TOM %)", subtitle = "TM only — Month: F₇,₃₁ = 6.36, p < 0.001") +
+  theme_classic(base_size = 11)
+
+## C: both sites, TN
+tn.both <- subset(ss.both.nut, !is.na(TN))
+yC <- max(tn.both$TN)
+brC <- rbind(brk("October_2023", "April_2024", yC + 0.01),
+             brk("October_2023", "June_2024",  yC + 0.025))
+pC <- ss_box(tn.both, "TN", "TN (%)") +
+  stat_pvalue_manual(brC, label = "label", tip.length = 0.01, inherit.aes = FALSE) +
+  labs(subtitle = "Site: F₁,₂₇ = 10.77, p = 0.003;  Month: F₅,₂₇ = 3.52, p = 0.014") +
+  theme(legend.position = "none")
+
+pA; pB; pC
+```
+
+~PAM PLOTS~
+
+```{r pam seasonal}
+site.cols <- c(SB = "green4", TM = "purple1")
+pam.levels <- c("June_23", "July_23", "Oct_23", "Dec_23", "Feb_24", "April_24", "June_24", "Aug_24", "July_25")
+pam.lab <- c(June_23 = "Jun\n2023", July_23 = "Jul\n2023", Oct_23 = "Oct\n2023",
+             Dec_23 = "Dec\n2023", Feb_24 = "Feb\n2024", April_24 = "Apr\n2024",
+             June_24 = "Jun\n2024", Aug_24 = "Aug\n2024", July_25 = "Jul\n2025")
+
+pam.all <- subset(sm.ie.pam, Month._Year != "July_24")          # July 2024 = diel PAM
+pam.all$Month._Year <- droplevels(factor(pam.all$Month._Year, levels = pam.levels))
+
+# Site x Month model (Jul 2023 – Aug 2024), Tukey within each site
+br.sb <- data.frame(group1 = c("July_23", "Feb_24", "Feb_24", "Dec_23"),
+                    group2 = c("Feb_24", "June_24", "Aug_24", "Aug_24"),
+                    label  = c("***", "**", "***", "*"),
+                    y.position = c(1.00, 1.07, 1.14, 1.21))
+br.tm <- data.frame(group1 = "July_23", group2 = "Dec_23", label = "*", y.position = 0.93)
+
+p.pam <- ggplot(pam.all, aes(Month._Year, Y.II.)) +
+  geom_boxplot(fill = "grey90", outlier.shape = NA, width = 0.75) +
+  geom_jitter(aes(fill = Site), width = 0.15, shape = 21, size = 2.2, colour = "grey30") +
+  stat_pvalue_manual(br.sb, label = "label", tip.length = 0.01, color = site.cols["SB"], inherit.aes = FALSE) +
+  stat_pvalue_manual(br.tm, label = "label", tip.length = 0.01, color = site.cols["TM"], inherit.aes = FALSE) +
+  scale_fill_manual(values = site.cols, name = "Site") +
+  scale_x_discrete(labels = pam.lab) +
+  scale_y_continuous(breaks = seq(0, 1, 0.25)) +
+  coord_cartesian(ylim = c(0, 1.25)) +
+  labs(x = NULL, y = "Y(II)",
+       subtitle = paste0("Site × Month (Jul 2023–Aug 2024): F₄,₆₃ = 2.68, p = 0.040\n",
+                         "TM time series: F₇,₅₄ = 2.06, p = 0.065")) +
+  theme_classic(base_size = 11) +
+  theme(legend.position = "top")
+p.pam
+save_fig(p.pam, "Seasonal_PAM.png", 10, 8, dpi = 300)
+```
+
+~COMBO PLOTS~ (run the sections above first)
+
+```{r combo seasonal nutrients + PAM}
+top <- plot_grid(pA, pB, labels = c("A", "B"), rel_widths = c(1, 1.1), align = "h")
+bot <- plot_grid(pC, p.pam, labels = c("C", "D"), rel_widths = c(1, 1.1), align = "h")
+fig.ss.nut <- plot_grid(top, bot, ncol = 1)
+fig.ss.nut
+save_fig(fig.ss.nut, "Seasonal_nutrients_PAM.png", 12, 8, dpi = 300)
+```
+
+```{r combo IE: PCoA + bar plot}
+fig1 <- plot_grid(ie.pcoa + labs(title = NULL), bar_plots$IE$rare + labs(title = NULL),
+                  nrow = 1, labels = c("A", "B"))
+fig1
+save_fig(fig1, "IE.combo.pdf", 12, 5)
+
+# old version from exported jpgs:
+# library(magick)
+# fig1 <- plot_grid(ggdraw() + draw_image("IE_PCoA copy.jpg"),
+#                   ggdraw() + draw_image("ie_class_rare copy 2.jpg"), nrow = 1, labels = c("A", "B"))
+```
+
+```{r combo diel: bar plot + TOM}
+fig2 <- plot_grid(bar_plots$DI$rare + labs(title = NULL), p.di.tom,
+                  nrow = 1, labels = c("A", "B"))
+fig2
+save_fig(fig2, "DI.combo.pdf", 12, 5)
+
+# old version from exported jpgs:
+# fig2 <- plot_grid(ggdraw() + draw_image("diel_class_rare copy 2.jpg"),
+#                   ggdraw() + draw_image("Diel_TOM copy.jpeg"), nrow = 1, labels = c("A", "B"))
+```

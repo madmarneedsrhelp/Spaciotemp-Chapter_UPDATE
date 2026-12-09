@@ -3,7 +3,6 @@ title: "spaciotemp.git2"
 output: html_document
 date: "2026-11-24"
 ---
-#NOTE ~ NEED TO DO NUTRIENT RESULTS AT THE END ~ FOR EACH EXPERIMENT + PCA RESULTS AS WELL 
 
 Space & Time 
 (1) PCA plot for compositional data
@@ -2375,7 +2374,7 @@ d2 <- sm_2w_rare100 |> mutate(Month = droplevels(factor(Month, levels = month_le
                               Site  = factor(Site))           # two-way: SB + TM, Oct 2023 – Aug 2024
 d1 <- sm_tm_rare100 |> mutate(Month = droplevels(factor(Month, levels = month_levels)))  # TM only
 
-site_cols <- c(SB = "#1b9e77", TM = "#7570b3")
+site_cols <- c(SB = "green4", TM = "purple")
 cs <- list(Site = "contr.sum", Month = "contr.sum")
 metrics <- c(Observed   = "Observed richness (ASVs)",
              Evenness   = "Pielou's evenness (J')",
@@ -3737,12 +3736,16 @@ car::leveneTest(TOM ~ Site * Sample.Type, data = ie.nut)
 car::leveneTest(log(TOM) ~ Site * Sample.Type, data = ie.nut)
 car::leveneTest(TOC ~ Site * Sample.Type, data = ie.nut)
 ```
+```{r}
+View(ie.nut)
+```
 
 figure for ie nuts
 ```{r}
 library(ggplot2)
 
-ie.cols   <- c(Internal = "darkgreen", External = "goldenrod3")
+
+ie.cols   <- c(Internal = "pink3", External = "steelblue3")
 site.cols <- c(SB = "#1b9e77", TM = "#7570b3")
 site.bg   <- data.frame(Site = c("SB", "TM"), xmin = c(-Inf, 1.5), xmax = c(1.5, Inf))
 pd <- position_dodge(width = 0.75)
@@ -3759,7 +3762,7 @@ p.toc <- ggplot(subset(ie.nut, !is.na(TOC)), aes(Site, TOC, fill = Sample.Type))
   theme_classic(base_size = 12)
 
 p.toc
-ggsave("IE_TOC.pdf", p.toc, width = 4.5, height = 4, dpi = 300, bg = "white")
+#ggsave("IE_TOC.pdf", p.toc, width = 4.5, height = 4, dpi = 300, bg = "white")
 ```
 
 
@@ -4235,7 +4238,7 @@ write.csv(ss.tm.nut, "ss.tm.nut.csv", row.names = FALSE)
 ```{r}
 library(ggplot2); library(ggpubr); library(cowplot)
 
-site.cols <- c(SB = "#1b9e77", TM = "#7570b3")
+site.cols <- c(SB = "green4", TM = "purple")
 mlab <- c(June_2023 = "Jun\n2023", July_2023 = "Jul\n2023", October_2023 = "Oct\n2023",
           December_2023 = "Dec\n2023", February_2024 = "Feb\n2024", April_2024 = "Apr\n2024",
           June_2024 = "Jun\n2024", August_2024 = "Aug\n2024")
@@ -4276,6 +4279,7 @@ pB <- ggplot(tom.tm, aes(Month, logTOM)) +
   stat_pvalue_manual(brB, label = "label", tip.length = 0.01) +
   scale_x_discrete(labels = mlab) +
   labs(x = NULL, y = "log(TOM %)", subtitle = "TM only — Month: F₇,₃₁ = 6.36, p < 0.001") +
+  theme_classic(base_size = 11)
   theme_classic(base_size = 11) +
   theme(panel.background = element_rect(fill = scales::alpha(site.cols["TM"], 0.15), colour = NA))
 
@@ -4303,7 +4307,7 @@ ggsave("Seasonal_nutrients.pdf", fig.ss.nut, width = 12, height = 8, dpi = 300, 
 ```{r}
 library(ggplot2); library(ggpubr)
 
-site.cols <- c(SB = "#1b9e77", TM = "#7570b3")
+site.cols <- c(SB = "green4", TM = "purple")
 pam.levels <- c("June_23", "July_23", "Oct_23", "Dec_23", "Feb_24", "April_24",
                 "June_24", "July_24", "Aug_24", "July_25")
 pam.lab <- c(June_23 = "Jun\n2023", July_23 = "Jul\n2023", Oct_23 = "Oct\n2023",
@@ -4346,7 +4350,7 @@ final pam!
 ```{r}
 library(ggplot2); library(ggpubr)
 
-site.cols <- c(SB = "#1b9e77", TM = "#7570b3")
+site.cols <- c(SB = "green4", TM = "purple")
 pam.levels <- c("June_23", "July_23", "Oct_23", "Dec_23", "Feb_24", "April_24",
                 "June_24", "Aug_24", "July_25")
 pam.lab <- c(June_23 = "Jun\n2023", July_23 = "Jul\n2023", Oct_23 = "Oct\n2023",
@@ -4384,6 +4388,18 @@ p.pam <- ggplot(pam.all, aes(Month._Year, Y.II.)) +
 p.pam
 #ggsave("Seasonal_PAM.png", p.pam, width = 10, height = 8, dpi = 300, bg = "white")
 ```
+
+```{r}
+#nutrient + pam combo plot
+## layout: A | B on top, C | D (PAM) on bottom
+top <- plot_grid(pA, pB, labels = c("A", "B"), rel_widths = c(1, 1.1), align = "h")
+bot <- plot_grid(pC, p.pam, labels = c("C", "D"), rel_widths = c(1, 1.1), align = "h")
+fig.ss.nut <- plot_grid(top, bot, ncol = 1)
+fig.ss.nut
+ggsave("Seasonal_nutrients_PAM.png", fig.ss.nut, width = 12, height = 8, dpi = 300, bg = "white")
+```
+
+
 ~
 SURVEY PCA PLOT FOR WATER QUALITY VARIABLES
 ~
@@ -4446,4 +4462,62 @@ fig.pca <- plot_grid( p.month,p.mat, p.water, nrow = 1, labels = c("A", "B", "C"
 fig.pca
 ggsave("final.pca.pdf", fig.pca, width = 15, height = 5, device = cairo_pdf)
 ```
+```{r}
+pca_panel <- function(grp, title) {
+  fviz_pca_biplot(pca, geom.ind = "point", habillage = grp, addEllipses = FALSE,
+                  label = "none", col.var = "black", pointsize = 3, alpha.ind = 0.8,
+                  legend.title = title, title = "") +
+    theme_minimal(base_size = 12)
+}
 
+p.month <- pca_panel(pca.df$month_group, "Month")
+p.mat   <- pca_panel(pca.df$mat_group,   "Mat presence")
+p.water <- pca_panel(pca.df$water_group, "Water type")   # descriptive only (channel n = 1)
+
+fig.pca <- plot_grid(p.month, p.mat, p.water, nrow = 1, labels = c("A", "B", "C"))
+fig.pca
+ggsave("final2.pca.pdf", fig.pca, width = 15, height = 5, device = cairo_pdf)
+```
+
+
+~
+combo-ing some plots?
+~
+```{r}
+library(cowplot)
+library(magick)
+
+p1 <- ggdraw() + draw_image("ie_class_rare copy 2.jpg")
+p2 <- ggdraw() + draw_image("IE_PCoA copy.jpg")
+
+fig1 <- plot_grid(p2, p1, nrow = 1, labels = c("A", "B"))
+fig1
+ggsave("IE.combo.pdf", fig1, width = 12, height = 5)
+```
+
+```{r}
+library(cowplot)
+library(magick)
+
+p1 <- ggdraw() + draw_image("diel_class_rare copy 2.jpg")
+p2 <- ggdraw() + draw_image("Diel_TOM copy.jpeg")
+
+fig2 <- plot_grid(p1, p2, nrow = 1, labels = c("A", "B"))
+fig2
+#ggsave("DI.combo.pdf", fig2, width = 12, height = 5)
+```
+~SAVING FILE *for figures
+```{r}
+saveRDS(sm_alpha_rare100 |> select(Sample, Observed, Shannon, InvSimpson, Evenness),
+        "sm_alpha_rare100.rds")
+```
+
+FIGURES!!!!! IF YOU NEED TO REMAKE!!! *on separate sheet ~ spaciotempgit2figures
+
+PCA PLOTS
+BAR PLOTS
+ALPHA PLOTS
+BETA PLOTS
+NUTRIENT PLOTS
+PAM PLOTS
+COMBO PLOTS
