@@ -1,0 +1,809 @@
+---
+title: "spaciotemp_clean"
+output: html_document
+---
+
+SPACE & TIME ~ cleaned up version
+
+What's in here:
+
+(1) Set up (3 experiments)
+(2) Rarefaction depths
+(3) Alpha diversity
+(4) Beta diversity
+(5) Differential abundance (ANCOM-BC2)
+(6) Nutrients + PAM
+(7) Water quality PCA
+
+How to read this file:
+
+- Each test is written out ONCE, then a "REPEAT FOR" note says what to swap.
+- RESULTS notes are copied from my original analysis.
+- No figures here (see figure cheat sheet).
+
+The experiments:
+
+| Name | Object | Samples | Design | Test type |
+
+| Internal/External (IE) | ie.ps | 24 | 12 mats, 1 internal + 1 external each | paired by mat |
+| Diel | di.ps | 35 | 7 time points x 5 mats | one-way |
+| Seasonal, both sites | sm.both.ps | 59 | SB + TM, 6 months | two-way |
+| Seasonal, TM only | sm.tm.ps | 46 | TM, 9 months | one-way |
+
+Which data are primary?
+
+- IE + Diel: UNRAREFIED is primary, rarefied is the sensitivity check
+- Seasonal: RAREFIED is primary (25,000 reads, 100 draws), unrarefied is the check
+    - why: Aug 2024 + Jul 2025 were on a different MiSeq run and sequenced much deeper, so       depth is tangled up with sampling time
+
+
+(1) SET UP
+
+```{r}
+library(phyloseq); library(tidyverse); library(vegan); library(permute)
+library(lmerTest)         # mixed models with p-values (also loads lme4)
+library(car)              # Anova() type III + leveneTest()
+library(emmeans)          # post hocs
+library(ARTool)           # nonparametric two-way
+library(FSA)              # Dunn test
+library(pairwiseAdonis)   # pairwise PERMANOVA
+library(ANCOMBC)
+```
+
+Internal/External
+
+```{r}
+ie.ps <- readRDS("CH1_IE_16S_ps.cleaner copy.RDS")
+ie.ps <- prune_taxa(taxa_sums(ie.ps) > 0, ie.ps)         # drop ASVs with zero reads
+
+md <- data.frame(sample_data(ie.ps))
+md$Mat[md$Sample %in% c("D7", "D8")] <- 8                # fix the duplicated mat number
+md$Site        <- factor(md$Site)
+md$Sample.Type <- factor(md$Sample.Type, levels = c("Internal", "External"))
+md$MatID       <- factor(paste(md$Site, md$Mat, sep = "_"))   # unique ID for each mat
+sample_data(ie.ps) <- sample_data(md)
+
+table(md$MatID, md$Sample.Type)                          # every row should be 1 1
+ie.ps                                                    # 14,135 ASVs, 24 samples
+range(sample_sums(ie.ps))                                # 39,249 - 177,990 reads
+```
+
+Diel
+
+```{r}
+di.ps <- readRDS("diel.ps.cleaner copy.rds")
+di.ps <- prune_taxa(taxa_sums(di.ps) > 0, di.ps)
+
+sample_data(di.ps)$Diel_Time <- factor(sample_data(di.ps)$Diel_Time, levels = 0:6)
+
+table(sample_data(di.ps)$Diel_Time)                      # 5 per time point
+di.ps                                                    # 10,910 ASVs, 35 samples
+range(sample_sums(di.ps))                                # 64,854 - 230,257 reads
+```
+
+Seasonal
+
+```{r}
+sm.ps <- readRDS("sm.ps.cleaner.byrun.rds")
+sm.ps <- prune_taxa(taxa_sums(sm.ps) > 0, sm.ps)
+
+month_levels <- c("June_2023", "July_2023", "October_2023", "December_2023", "February_2024",
+                  "April_2024", "June_2024", "August_2024", "July_2025")
+both_months  <- month_levels[3:8]                        # Oct 2023 - Aug 2024 (both sites sampled)
+
+md <- data.frame(sample_data(sm.ps))
+md$Month <- factor(trimws(md$Month), levels = month_levels)   # puts months in time order
+md$Site  <- factor(trimws(md$Site))
+sample_data(sm.ps) <- sample_data(md)
+
+table(md$Month, md$Site)                                 # SB is missing Jun 2023, Jul 2023, Jul 2025
+table(md$Month, md$Run)                                  # Aug 2024 + Jul 2025 = the second run
+tapply(sample_sums(sm.ps), md$Month, median)             # second run is much deeper
+sm.ps                                                    # 20,833 ASVs, 75 samples
+range(sample_sums(sm.ps))                                # 13,402 - 197,095 reads
+```
+
+SB is missing 3 months, so Site and Month can't go in one model across all 9 months. Split into 2 data sets:
+
+```{r}
+# both sites, 6 shared months -> do the sites differ? do they change together?
+sm.both.ps <- subset_samples(sm.ps, Month %in% both_months)
+sm.both.ps <- prune_taxa(taxa_sums(sm.both.ps) > 0, sm.both.ps)
+sample_data(sm.both.ps)$Month <- droplevels(sample_data(sm.both.ps)$Month)
+
+# TM only, all 9 months -> does TM change over the full series?
+sm.tm.ps <- subset_samples(sm.ps, Site == "TM")
+sm.tm.ps <- prune_taxa(taxa_sums(sm.tm.ps) > 0, sm.tm.ps)
+
+sm.both.ps                                               # 17,796 ASVs, 59 samples
+sm.tm.ps                                                 # 15,130 ASVs, 46 samples
+```
+
+## Which taxonomic rank to use?
+
+```{r}
+tax    <- as.data.frame(tax_table(ie.ps))
+reads  <- taxa_sums(ie.ps)
+100 * sum(reads[!is.na(tax$Class)]) / sum(reads)         # % of reads with a Class name
+```
+
+REPEAT FOR: Phylum, Order, Family, Genus + di.ps, sm.ps
+
+RESULTS ~ use CLASS. About 91% of reads have a Class name in all three experiments (Order ~78%, Family ~61%, Genus ~32%).
+
+
+# (2) RAREFACTION DEPTHS
+
+Start with the lowest sample. If the curves have flattened by then, use it. If not, go higher and check which samples get lost.
+
+```{r}
+min(sample_sums(ie.ps))                                  # 39,249 ~ curves mostly flat, use this
+min(sample_sums(di.ps))                                  # 64,854 ~ curves mostly flat, use this
+min(sample_sums(sm.ps))                                  # 13,402 ~ NOT flat, go higher
+
+# what is left if Seasonal is cut at 25,000?
+keep <- sample_sums(sm.ps) >= 25000
+sum(!keep)                                               # 7 samples lost
+table(sample_data(sm.ps)$Month[keep], sample_data(sm.ps)$Site[keep])
+```
+
+RESULTS ~ Seasonal depth = 25,000. Loses 7 of 75 samples, all from TM. Lowest groups left are TM Jul 2023 (n = 3) and TM Feb 2024 (n = 3).
+
+
+ (3) ALPHA DIVERSITY
+
+4 metrics: Observed richness, Shannon, Inverse Simpson, Pielou's evenness
+
+## Make the alpha tables (Internal/External shown)
+
+```{r}
+metrics <- c("Observed", "Shannon", "InvSimpson")
+
+# ---- version 1: unrarefied ----
+ie_alpha_unrare <- estimate_richness(ie.ps, measures = metrics)
+ie_alpha_unrare$Evenness <- ie_alpha_unrare$Shannon / log(ie_alpha_unrare$Observed)
+
+# ---- version 2: rarefied once ----
+ie.rare1 <- rarefy_even_depth(ie.ps, sample.size = 39249, rngseed = 100, replace = FALSE)
+ie_alpha_rare1 <- estimate_richness(ie.rare1, measures = metrics)
+ie_alpha_rare1$Evenness <- ie_alpha_rare1$Shannon / log(ie_alpha_rare1$Observed)
+
+# ---- version 3: rarefied 100 times, then averaged ----
+# the loop just repeats version 2 with a new random draw each time and adds up the answers
+total <- 0
+for (i in 1:100) {
+  draw <- rarefy_even_depth(ie.ps, sample.size = 39249, rngseed = i, replace = FALSE, verbose = FALSE)
+  a    <- estimate_richness(draw, measures = metrics)
+  a$Evenness <- a$Shannon / log(a$Observed)
+  total <- total + a
+}
+ie_alpha_rare100 <- total / 100                          # average of the 100 draws
+
+# ---- add the metadata (samples are in the same order) ----
+info <- data.frame(sample_data(ie.ps))[, c("Site", "Sample.Type", "MatID")]
+ie_alpha_unrare  <- cbind(ie_alpha_unrare,  info)
+ie_alpha_rare1   <- cbind(ie_alpha_rare1,   info)
+ie_alpha_rare100 <- cbind(ie_alpha_rare100, info)
+```
+
+REPEAT FOR: Diel (di.ps, depth 64854, metadata = Diel_Time). Only the unrarefied version is written out here:
+
+```{r}
+di_alpha_unrare <- estimate_richness(di.ps, measures = metrics)
+di_alpha_unrare$Evenness  <- di_alpha_unrare$Shannon / log(di_alpha_unrare$Observed)
+di_alpha_unrare$Diel_Time <- sample_data(di.ps)$Diel_Time
+```
+
+Seasonal (primary = 100 draws at 25,000):
+
+```{r}
+total <- 0
+for (i in 1:100) {
+  draw <- rarefy_even_depth(sm.ps, sample.size = 25000, rngseed = i, replace = FALSE, verbose = FALSE)
+  a    <- estimate_richness(draw, measures = metrics)
+  a$Evenness <- a$Shannon / log(a$Observed)
+  total <- total + a
+}
+sm_alpha_rare100 <- total / 100
+
+# metadata comes from the rarefied object, because 7 samples were dropped
+sm_alpha_rare100$Site  <- sample_data(draw)$Site
+sm_alpha_rare100$Month <- sample_data(draw)$Month
+sm_alpha_rare100$expShannon <- exp(sm_alpha_rare100$Shannon)
+
+# split into the two seasonal data sets
+sm_2w_rare100 <- droplevels(subset(sm_alpha_rare100, Month %in% both_months))   # both sites
+sm_tm_rare100 <- droplevels(subset(sm_alpha_rare100, Site == "TM"))             # TM only
+```
+
+REPEAT FOR (sensitivity checks): unrarefied with all 75 samples, unrarefied without the 7 lost samples (below), rarefied once
+```{r}
+# ---- unrarefied, without the 7 low samples ----
+sm.matched.ps <- prune_samples(sample_sums(sm.ps) >= 25000, sm.ps)   # keeps 68 of 75 samples
+nsamples(sm.matched.ps)                                              # should be 68
+
+sm_alpha_matched <- estimate_richness(sm.matched.ps, measures = metrics)
+sm_alpha_matched$Evenness   <- sm_alpha_matched$Shannon / log(sm_alpha_matched$Observed)
+sm_alpha_matched$expShannon <- exp(sm_alpha_matched$Shannon)
+
+# add the metadata
+sm_alpha_matched$Sample <- sample_names(sm.matched.ps)
+sm_alpha_matched$Site   <- sample_data(sm.matched.ps)$Site
+sm_alpha_matched$Month  <- sample_data(sm.matched.ps)$Month
+
+# split into the two seasonal data sets
+sm_2w_matched <- droplevels(subset(sm_alpha_matched, Month %in% both_months))   # both sites
+sm_tm_matched <- droplevels(subset(sm_alpha_matched, Site == "TM"))             # TM only
+```
+
+## Internal/External alpha ~ linear mixed model
+
+- Fixed effects = what I'm testing: Site, Sample.Type, and their interaction
+- Random effect (1 | MatID) = each mat gets its own baseline, since internal + external came from the same mat
+```{r}
+m.ie <- lmer(Evenness ~ Site * Sample.Type + (1 | MatID), data = ie_alpha_unrare)
+anova(m.ie)
+
+# assumption checks (want p > 0.05)
+shapiro.test(resid(m.ie))                                            # normal residuals?
+leveneTest(Evenness ~ Site * Sample.Type, data = ie_alpha_unrare)    # equal variance?
+qqnorm(resid(m.ie)); qqline(resid(m.ie), col = "red")
+
+effectsize::eta_squared(m.ie, partial = TRUE)                        # effect size
+emmeans(m.ie, ~ Sample.Type)                                         # which one is higher?
+```
+
+REPEAT FOR:
+- Observed, InvSimpson
+- exp(Shannon) ~ plain Shannon failed normality, so use exp(Shannon) = effective number of species (Hill number q = 1)
+- & rarefied versions (ie_alpha_rare1, ie_alpha_rare100)
+
+Post hoc, only needed when the interaction is significant (Observed):
+```{r}
+m.ie.obs <- lmer(Observed ~ Site * Sample.Type + (1 | MatID), data = ie_alpha_unrare)
+pairs(emmeans(m.ie.obs, ~ Sample.Type | Site))           # internal vs external at each site
+pairs(emmeans(m.ie.obs, ~ Site | Sample.Type))           # SB vs TM for each sample type
+```
+
+RESULTS ~ same for all 3 versions of the data
+- Evenness: internal > external at both sites (p ~ 0.02, partial eta2 ~ 0.45). No site effect, no interaction.
+- Observed: Site x Sample Type interaction (p ~ 0.04, partial eta2 ~ 0.37). Internal tends to be richer at SB, external at TM, but no post hoc pair is significant.
+- Shannon, InvSimpson: nothing significant
+- Figure created in cheatsheet code
+
+## Diel alpha ~ one-way ANOVA
+All samples are independent-no random effect needed.
+```{r}
+m.di <- aov(Observed ~ Diel_Time, data = di_alpha_unrare)
+summary(m.di)
+shapiro.test(resid(m.di))
+leveneTest(Observed ~ Diel_Time, data = di_alpha_unrare)
+
+# Evenness failed normality, so use the nonparametric version
+kruskal.test(Evenness ~ Diel_Time, data = di_alpha_unrare)
+```
+
+REPEAT FOR: InvSimpson, exp(Shannon) + both rarefied versions
+RESULTS ~ nothing significant for any metric, in any test
+
+## Seasonal alpha, both sites ~ two-way ANOVA
+Groups are uneven, so use Type III with sum contrasts 
+- contra.sum = each effect is tested after accounting for the others.
+```{r}
+m.2w <- aov(Observed ~ Site * Month, data = sm_2w_rare100,
+            contrasts = list(Site = "contr.sum", Month = "contr.sum"))
+Anova(m.2w, type = 3)
+shapiro.test(resid(m.2w))
+leveneTest(Observed ~ Site * Month, data = sm_2w_rare100)
+
+# post hoc, no interaction -> look at the main effects
+emmeans(m.2w, ~ Site)                                    # which site is higher?
+pairs(emmeans(m.2w, ~ Month), adjust = "tukey")          # which months differ?
+```
+
+REPEAT FOR: InvSimpson, expShannon, evenness
+
+Post hoc when there IS an interaction (expShannon):
+```{r}
+m.sh <- aov(expShannon ~ Site * Month, data = sm_2w_rare100,
+            contrasts = list(Site = "contr.sum", Month = "contr.sum"))
+Anova(m.sh, type = 3)
+
+# by = NULL means Holm corrects across all the comparisons together
+test(pairs(emmeans(m.sh, ~ Site | Month)), by = NULL, adjust = "holm")   # SB vs TM in each month
+test(pairs(emmeans(m.sh, ~ Month | Site)), by = NULL, adjust = "holm")   # months within each site
+```
+
+*Evenness failed normality, so use an aligned rank transform (ART) ANOVA = a nonparametric two-way that can still test the interaction:
+```{r}
+m.art <- art(Evenness ~ Site * Month, data = sm_2w_rare100)
+anova(m.art)
+
+# post hoc: get every pair, then keep only the ones that make sense
+art.pairs <- as.data.frame(art.con(m.art, "Site:Month", adjust = "none"))
+art.pairs <- art.pairs |>
+  separate(contrast, into = c("A", "B"), sep = " - ") |>
+  separate(A, into = c("SiteA", "MonthA"), sep = ",") |>
+  separate(B, into = c("SiteB", "MonthB"), sep = ",")
+
+# SB vs TM in the same month (6 tests)
+site.pairs <- subset(art.pairs, MonthA == MonthB)
+site.pairs$p.holm <- p.adjust(site.pairs$p.value, method = "holm")
+site.pairs
+
+# months within SB (15 tests) ~ repeat with "TM"
+sb.pairs <- subset(art.pairs, SiteA == "SB" & SiteB == "SB")
+sb.pairs$p.holm <- p.adjust(sb.pairs$p.value, method = "holm")
+subset(sb.pairs, p.holm < 0.05)
+```
+
+RESULTS ~ which effects were significant in each version of the data?
+
+| Metric | Rarefied x100 (PRIMARY) | Rarefied once | Unrarefied, 7 removed | Unrarefied, all |
+~~~
+|FOR Observed | Site, Month | Site, Month | Month | Month |
+|FOR Evenness | Site, Month, Interaction | Site, Month, Interaction (p = 0.0496) | Site, Month, Interaction | Site, Month |
+|FOR expShannon (log bc needed transformation to pass assumptions) | Site, Month, Interaction | Site, Month, Interaction | Site, Month, Interaction | Site, Month, Interaction | *same for all tests
+|FOR InvSimpson | Site | Site | Site | Site | *same for all tests
+~~
+- NOT identical across versions: the Observed site effect only shows up in rarefied data, and the Evenness interaction is missing from the full unrarefied data
+- Observed post hoc (same for the sensitivity data sets): Aug 2024 > every other month, TM > SB
+
+## Seasonal alpha, TM only ~ one-way ANOVA
+```{r}
+m.tm <- aov(Observed ~ Month, data = sm_tm_rare100)
+summary(m.tm)
+shapiro.test(resid(m.tm))
+leveneTest(Observed ~ Month, data = sm_tm_rare100)
+TukeyHSD(m.tm)
+
+# Evenness failed normality -> Kruskal-Wallis + Dunn
+kruskal.test(Evenness ~ Month, data = sm_tm_rare100)
+dunnTest(Evenness ~ Month, data = sm_tm_rare100, method = "holm")
+```
+
+REPEAT FOR: expShannon, InvSimpson + the sensitivity versions
+RESULTS ~ Month is significant for all 4 metrics, in every version of the data. 
+
+Post hocs for the primary data:
+- Observed: Aug 2024 > every other month; Jul 2025 > Apr 2024
+- expShannon: Aug 2024 > every other month
+- InvSimpson: Aug 2024 > Jul 2025
+- Evenness: Jun 2023 and Dec 2023 > Jul 2025
+
+
+(4) BETA DIVERSITY
+Same 4 steps every time:
+1. Filter or rarefy the ASV table
+2. CLR transform (pseudo-count of 1*adds one to every count so can be logged), then Euclidean distance (= Aitchison distance) (using vegdist)
+3. Dispersion check (want p > 0.05, meaning the groups have similar spread)
+is the within-group spread very wide? if so, this could influence between-group spread..
+4. PERMANOVA
+
+Three versions of the data:
+| Version | What it is | Primary for |
+| filt | unrarefied, only keeps ASVs found in at least 3 samples | IE, Diel |
+| purged | unrarefied, purgeOutliers rules | sensitivity check only |
+~what does purgedoutliers function do? ~ drops ASVs that make up < 0.01% of all reads and found in < 2% of samples (less strict than above filter) 
+| rare | average of 100 rarefied tables | Seasonal |
+
+Some notes: 
+~what does vegdist do? 
+  ~it calculates the pairwise dissimilarity between all samples based on their community composition. 
+  ~how? it takes the difference in CLR-transformed abundance of each ASV, squares those differences, sums them across all ASVs, and takes the square root, giving one Aitchison distance per pair in a sample-by-sample matrix that is used for PCoA, PERMANOVA, and dispersion tests 
+~what does CLR tranformation do?
+  ~helps with working with compositional data
+  ~instead of looking at relative percentages (one taxa goes up, other must go down), it compares each ASV to the sample's average (geometric mean) ~ uses geometric means vs arithmetic mean bc distances are sometimes not additive *they can be multiplicative instead 
+~ example living 2 miles vs 4 miles (double) is not the same as living 50 vs 54 miles away (still 4 more,  but much less far comparatively)
+
+## Internal/External
+```{r}
+# ---- 1. keep ASVs found in at least 3 samples ----
+otu <- as(otu_table(ie.ps), "matrix")
+if (taxa_are_rows(ie.ps)) otu <- t(otu)                  # make sure samples are the rows
+ie.filt.ps <- prune_taxa(colnames(otu)[colSums(otu > 0) >= 3], ie.ps)
+ie.filt.ps                                               # 5,775 ASVs, 94.3% of reads kept
+
+# ---- 2. CLR + Aitchison distance ----
+otu <- as(otu_table(ie.filt.ps), "matrix")
+if (taxa_are_rows(ie.filt.ps)) otu <- t(otu)
+clr  <- log(otu + 1)                                     # + 1 because log(0) doesn't work
+clr  <- clr - rowMeans(clr)                              # center each sample
+d.ie <- dist(clr)                                        # Euclidean distance on CLR = Aitchison
+md.ie <- data.frame(sample_data(ie.filt.ps))[rownames(otu), ]
+
+# ---- 3. dispersion ----
+set.seed(123)
+permutest(betadisper(d.ie, md.ie$Site,        bias.adjust = TRUE), permutations = 9999)
+permutest(betadisper(d.ie, md.ie$Sample.Type, bias.adjust = TRUE), permutations = 9999)
+
+# ---- 4. PERMANOVA (shuffling has to respect the pairing) ----
+# Sample.Type + interaction: only shuffle internal/external WITHIN a mat
+# (ignore the Site row in this one)
+within.mat <- how(blocks = md.ie$MatID, nperm = 9999)
+set.seed(123)
+adonis2(d.ie ~ Site * Sample.Type, data = md.ie, permutations = within.mat, by = "terms")
+
+# Site: shuffle WHOLE mats, since a mat only belongs to one site
+whole.mat <- how(plots = Plots(strata = md.ie$MatID, type = "free"),
+                 within = Within(type = "none"), nperm = 9999)
+set.seed(123)
+adonis2(d.ie ~ Site, data = md.ie, permutations = whole.mat)
+```
+REPEAT FOR: the purged version (below) and the rarefied version (loop is in the Seasonal section, depth 39249)
+
+```{r}
+# ---- purged version: drops ASVs with too few reads overall ----
+source("purgeOutliers copy.R")
+otu <- as(otu_table(ie.ps), "matrix")
+if (taxa_are_rows(ie.ps)) otu <- t(otu)
+df  <- data.frame(X = 1:nrow(otu), sample = rownames(otu), otu, check.names = FALSE)
+out <- purgeOutliers(df, count.columns = 3:ncol(df),
+                     sampleZcut = -100,                  # -100 = don't drop any samples
+                     otu.cut = 0.0001, zero.cut = 0.02)
+ie.purged.ps <- prune_taxa(colnames(out)[-(1:2)], ie.ps)
+ie.purged.ps                                             # 1,750 ASVs
+# now run steps 2-4 again with ie.purged.ps
+```
+RESULTS ~ (fill in R2, F, p) The interaction was not significant.
+
+## Diel
+```{r}
+otu <- as(otu_table(di.ps), "matrix")
+if (taxa_are_rows(di.ps)) otu <- t(otu)
+di.filt.ps <- prune_taxa(colnames(otu)[colSums(otu > 0) >= 3], di.ps)   # 5,453 ASVs, 97.5% of reads
+
+otu <- as(otu_table(di.filt.ps), "matrix")
+if (taxa_are_rows(di.filt.ps)) otu <- t(otu)
+clr  <- log(otu + 1)
+clr  <- clr - rowMeans(clr)
+d.di <- dist(clr)
+md.di <- data.frame(sample_data(di.filt.ps))[rownames(otu), ]
+
+set.seed(123)
+permutest(betadisper(d.di, md.di$Diel_Time, bias.adjust = TRUE), permutations = 9999)
+set.seed(123)
+adonis2(d.di ~ Diel_Time, data = md.di, permutations = 9999)
+```
+REPEAT FOR: purged and rarefied (depth 64854) versions
+RESULTS ~ (fill in R2, F, p)
+
+## Seasonal, both sites
+```{r}
+# ---- 1. average of 100 rarefied tables ----
+ps    <- prune_samples(sample_sums(sm.both.ps) >= 25000, sm.both.ps)    # drop low samples
+total <- 0
+for (i in 1:100) {
+  draw <- rarefy_even_depth(ps, sample.size = 25000, rngseed = i, replace = FALSE,
+                            trimOTUs = FALSE, verbose = FALSE)
+  m <- as(otu_table(draw), "matrix")
+  if (taxa_are_rows(draw)) m <- t(m)
+  total <- total + m[sample_names(ps), taxa_names(ps)]   # keeps rows + columns in the same order
+}
+otu <- total / 100
+otu <- otu[, colSums(otu) > 0]                           # 17,666 ASVs, 54 samples
+
+# ---- 2. CLR + Aitchison distance ----
+clr    <- log(otu + 1)
+clr    <- clr - rowMeans(clr)
+d.both <- dist(clr)
+md.both <- data.frame(sample_data(ps))[rownames(otu), ]
+
+# ---- 3. dispersion ----
+set.seed(123)
+permutest(betadisper(d.both, md.both$Site,  bias.adjust = TRUE), permutations = 9999)
+permutest(betadisper(d.both, md.both$Month, bias.adjust = TRUE), permutations = 9999)
+
+# ---- 4. PERMANOVA ----
+set.seed(123)
+adonis2(d.both ~ Site * Month, data = md.both, permutations = 9999, by = "terms")    # read the Site:Month row
+set.seed(123)
+adonis2(d.both ~ Site + Month, data = md.both, permutations = 9999, by = "margin")   # read the Site + Month rows
+```
+
+Pairwise follow-ups:
+```{r}
+# months within SB ~ repeat with "TM"
+keep <- md.both$Site == "SB"
+d.sb <- as.dist(as.matrix(d.both)[keep, keep])           # pull out just the SB samples
+set.seed(123)
+pairwise.adonis(d.sb, as.character(md.both$Month[keep]), p.adjust.m = "holm", perm = 9999)
+
+#focused on this one!!! did the sites differ across all months? yes!
+# SB vs TM in October ~ repeat for the other 5 months
+keep  <- md.both$Month == "October_2023"
+d.oct <- as.dist(as.matrix(d.both)[keep, keep])
+set.seed(123)
+adonis2(d.oct ~ Site, data = md.both[keep, ], permutations = 9999)
+
+# then correct the 6 p-values together:
+# p.adjust(c(p_oct, p_dec, p_feb, p_apr, p_jun, p_aug), method = "holm")
+```
+
+REPEAT FOR: filt and purged versions (sensitivity)
+RESULTS ~ (fill in R2, F, p)
+
+## Seasonal, TM only
+REPEAT the chunks above with sm.tm.ps (39 samples and 14,891 ASVs after rarefying), and use:
+- adonis2(d.tm ~ Month, data = md.tm, permutations = 9999)
+- pairwise.adonis(d.tm, as.character(md.tm$Month), p.adjust.m = "holm", perm = 9999)
+RESULTS ~ (fill in R2, F, p)
+
+
+# (5) DIFFERENTIAL ABUNDANCE ~ ANCOM-BC2, CLASS LEVEL
+- Uses the UNFILTERED, UNRAREFIED objects (ANCOM-BC2 does its own correction for sequencing depth)
+- The first factor level is the reference group
+- lfc = log fold change. Positive = higher than the reference, negative = lower.
+- Structural zero = class is completely absent from a group
+
+## Internal/External
+```{r}
+set.seed(123)
+ancom.ie <- ancombc2(
+  data = ie.ps, tax_level = "Class",
+  fix_formula  = "Site + Sample.Type",                   # no interaction, it wasn't significant in PERMANOVA
+  rand_formula = "(1 | MatID)",                          # paired by mat
+  group = "Site", struc_zero = TRUE, neg_lb = FALSE,     # look for structural zeros by site
+  p_adj_method = "holm", alpha = 0.05,
+  prv_cut = 0.10, lib_cut = 0, s0_perc = 0.05,           # class must be in at least 10% of samples
+  pseudo_sens = TRUE,                                    # sensitivity check for the pseudo-count
+  global = FALSE, pairwise = FALSE, n_cl = 6, verbose = TRUE)
+saveRDS(ancom.ie, "ancom_ie_holm.rds")                   # slow, so save it
+
+# ---- significant classes (TM compared to SB) ----
+res <- ancom.ie$res
+res <- res[grepl("^Class:", res$taxon), ]        # only keep things with a real Class name
+subset(res, diff_SiteTM, select = c(taxon, lfc_SiteTM, se_SiteTM, q_SiteTM))
+
+# ---- structural zeros ----
+z <- ancom.ie$zero_ind
+z[rowSums(z[, -1]) > 0 & grepl("^Class:", z$taxon), ]   # TRUE = absent from that group
+```
+
+RESULTS
+- Internal vs external: no class differs (lowest q = 0.62)
+- Site: 30 of 98 classes differ (all pass the pseudo-sensitivity check ~0)
+    - Higher at SB (23), including the dominant ones: Alphaproteobacteria, Anaerolineae, Bacteroidia, Cyanobacteriia, Desulfuromonadia, Phycisphaerae, Spirochaetia, Verrucomicrobiae
+    - Higher at TM (7): Subgroup 26, KD4-96, Latescibacteria, PAUC43f marine benthic group, Vicinamibacteria, Moduliflexia, Aminicenantia
+- Structural zeros: 16 classes only at TM (including Desulfomonilia, Desulfobaccia, Syntrophobacteria), 5 only at SB (Chlorobia, Caldisericia, bacteriap25, Methylomirabilia, Microgenomatia)
+- Desulfobacteria, Desulfobulbia + Gammaproteobacteria LOOK higher at TM on the bar plot but are not significant. Bar plots show share of the community, and a share can grow just because other groups shrank.
+
+## Seasonal, TM only
+More than 2 groups here, so turn on global (does the class change at all?) and pairwise (which months?).
+```{r}
+set.seed(123)
+ancom.ss.tm <- ancombc2(
+  data = sm.tm.ps, tax_level = "Class",
+  fix_formula = "Month", rand_formula = NULL,            # samples are independent
+  group = "Month", struc_zero = TRUE, neg_lb = FALSE,
+  p_adj_method = "holm", alpha = 0.05,
+  prv_cut = 0.10, lib_cut = 0, s0_perc = 0.05,
+  pseudo_sens = TRUE,
+  global = TRUE, pairwise = TRUE, n_cl = 6, verbose = TRUE)
+saveRDS(ancom.ss.tm, "ancom_ss_tm_holm.rds")
+
+# ---- step 1: global test ----
+g     <- ancom.ss.tm$res_global
+# W > 1 because the global test can also flag classes with a tiny W (months almost identical = not a real hit)
+# ~ mention this cutoff in the methods
+g.sig <- subset(g, diff_abn & W > 1 & grepl("^Class:", taxon))
+g.sig
+
+# ---- step 2: which months differ? (only for the classes from step 1) ----
+pair.tab <- ancom.ss.tm$res_pair |>
+  filter(taxon %in% g.sig$taxon) |>
+  select(taxon, starts_with(c("lfc_", "se_", "q_", "diff_"))) |>
+  pivot_longer(-taxon, names_to = c(".value", "pair"),   # one row per class per month pair
+               names_pattern = "(lfc|se|q|diff)_(.*)") |>
+  filter(diff, !is.na(lfc))
+pair.tab
+write.csv(pair.tab, "ancom_tm_pairwise_sig.csv", row.names = FALSE)
+```
+
+How to read "pair":
+- MonthJuly_2025 = July 2025 vs the reference (June 2023)
+- MonthJuly_2025_MonthApril_2024 = July 2025 vs April 2024. Positive lfc = higher in the first one.
+
+REPEAT FOR (only these lines change):
+| Model | data | fix_formula | group | struc_zero | global + pairwise |
+
+| Diel | di.ps | "Diel_Time" | "Diel_Time" | TRUE | TRUE | *also in supp table*
+| SB only, across months | sm.both.ps, SB samples only | "Month" | "Month" | FALSE | TRUE 
+| Both sites, avg  site difference | sm.both.ps | "Site + Month" | "Site" | TRUE | FALSE |
+| Both sites, interaction | sm.both.ps | "Site * Month" | "Month" | FALSE | FALSE |
+
+RESULTS ~ TM time series
+- High in Jul 2025: Cyanobacteriia, Vampirivibrionia, Blastocatellia, Myxococcia, Chlamydiae
+- Low in Jul 2025: Campylobacteria (higher in Jul 2023, Oct 2023, Aug 2024)
+- Mostly higher in summer than winter/spring: Desulfovibrionia (vs Dec 2023 + Apr 2024), Babeliae and Subgroup 22 (vs Apr 2024)
+- Holophagae: lower in Oct 2023 + Apr 2024 than Jun 2023
+
+RESULTS ~ Both sites, interaction: Calditrichia, Babeliae, Parcubacteria (check their sensitivity scores in ancom.ss.both$pseudo_sens_tab)
+
+RESULTS ~ Diel, SB only, average site difference: (no classes differ, some structural zero spread, but no pattern)
+
+
+# (6) NUTRIENTS + PAM
+
+## Pull out the data
+```{r}
+ie.nut <- data.frame(sample_data(ie.ps)) |>
+  select(Sample, Site, Sample.Type, MatID,
+         TOM = X..Organic.Matter, TOC = X..Organic.Carbon, TN = X..Nitrogen)
+di.nut      <- data.frame(sample_data(di.ps))      |> select(Sample.ID, Diel_Time, TOM)
+ss.both.nut <- data.frame(sample_data(sm.both.ps)) |> select(Sample.ID, Site, Month, TOM, TOC, TN)
+ss.tm.nut   <- data.frame(sample_data(sm.tm.ps))   |> select(Sample.ID, Site, Month, TOM, TOC, TN)
+
+# fix one wrong TN value (in both tables, in case the sample is in both)
+ss.both.nut$TN[ss.both.nut$Sample.ID == "MM_SM_C3"] <- 0.064
+ss.tm.nut$TN[ss.tm.nut$Sample.ID == "MM_SM_C3"]     <- 0.064
+
+# PAM has its own files ~ readings are from separate mats, so they are all independent
+sm.ie.pam <- read.csv("SM.PAM copy.csv")                 # IE + Seasonal
+pam.di    <- read.csv("DI.PAM copy.csv")                 # Diel
+sm.ie.pam$Site <- factor(sm.ie.pam$Site)
+```
+
+## Internal/External
+```{r}
+# TOC (same mixed model as alpha diversity) ----
+m.toc <- lmer(TOC ~ Site * Sample.Type + (1 | MatID), data = ie.nut)
+anova(m.toc)
+shapiro.test(resid(m.toc))
+leveneTest(TOC ~ Site * Sample.Type, data = ie.nut)
+
+# TN: almost all zeros, just adding raw values to table
+
+# PAM (July 2023, no MatID needed bc independent readings) #contra.sum bc uneven sample sizes across i/e & site data
+pam.ie <- droplevels(subset(sm.ie.pam, Month._Year == "July_23"))
+m.pam.ie <- lm(Y.II. ~ Site * Sample..Type, data = pam.ie,
+               contrasts = list(Site = "contr.sum", Sample..Type = "contr.sum"))
+Anova(m.pam.ie, type = 3)
+shapiro.test(resid(m.pam.ie))
+leveneTest(Y.II. ~ Site * Sample..Type, data = pam.ie)
+```
+
+REPEAT FOR: log(TOM) ~ plain TOM failed the assumptions. Run it again without the outlier: data = subset(ie.nut, Sample != "E2")
+
+RESULTS
+- TOC: internal > external at both sites (only 16 samples have TOC)
+- log(TOM): differs by site, but NOT once the outlier (E2) is removed
+- TN: mostly 0, values above 0 are at TM
+- PAM: nothing significant
+
+## Diel
+```{r}
+# TOM failed normality -> Kruskal-Wallis + Dunn
+kruskal.test(TOM ~ Diel_Time, data = di.nut)
+dunnTest(TOM ~ Diel_Time, data = di.nut, method = "holm")
+
+# PAM passed -> one-way ANOVA
+m.di.pam <- aov(Y.II. ~ Diel_Time, data = pam.di)
+summary(m.di.pam)
+shapiro.test(resid(m.di.pam))
+leveneTest(Y.II. ~ factor(Diel_Time), data = pam.di)
+```
+
+RESULTS
+- TOM: low (~1%) at times 0, 1, 6 and high (~3-3.5%) at times 2-5
+- PAM: nothing significant
+
+## Seasonal, both sites
+```{r}
+# TOM (logged to pass normality) 
+m.ss.tom <- lm(log(TOM) ~ Site * Month, data = ss.both.nut,
+               contrasts = list(Site = "contr.sum", Month = "contr.sum"))
+Anova(m.ss.tom, type = 3)
+shapiro.test(resid(m.ss.tom))
+leveneTest(log(TOM) ~ Site * Month, data = ss.both.nut)
+emmeans(m.ss.tom, ~ Site, type = "response")             # "response" = back to real units
+pairs(emmeans(m.ss.tom, ~ Month), adjust = "tukey")
+
+#  TN (too few values per group for an interaction, so Site + Month only) 
+m.ss.tn <- lm(TN ~ Site + Month, data = ss.both.nut)
+Anova(m.ss.tn)                       # type II because no interaction, the default
+shapiro.test(resid(m.ss.tn))
+emmeans(m.ss.tn, ~ Site)
+pairs(emmeans(m.ss.tn, ~ Month), adjust = "tukey")
+
+# ---- PAM ----
+pam.both <- subset(sm.ie.pam, Month._Year %in% c("July_23", "Dec_23", "Feb_24", "June_24", "Aug_24"))
+pam.both$Month._Year <- factor(pam.both$Month._Year,
+                               levels = c("July_23", "Dec_23", "Feb_24", "June_24", "Aug_24"))
+m.pam.both <- lm(Y.II. ~ Site * Month._Year, data = pam.both,
+                 contrasts = list(Site = "contr.sum", Month._Year = "contr.sum"))
+Anova(m.pam.both, type = 3)
+shapiro.test(resid(m.pam.both))
+leveneTest(Y.II. ~ Site * Month._Year, data = pam.both)
+pairs(emmeans(m.pam.both, ~ Site | Month._Year))         # SB vs TM in each month
+pairs(emmeans(m.pam.both, ~ Month._Year | Site), adjust = "tukey")   # months within each site
+```
+REPEAT FOR: log(TOC) ~ Site + Month, type II, without April 2024 (TM has no TOC that month)
+
+RESULTS
+- logTOM: SB > TM (F1,46 = 25.35, p < 0.001). Month (F5,46 = 3.20, p = 0.015): Aug 2024 > Apr 2024. No interaction.
+- TN: SB > TM (F1,27 = 10.77, p = 0.003). Month (F5,27 = 3.52, p = 0.014): Oct 2023 > Apr + Jun 2024.
+- TOC: nothing significant
+- PAM: Site x Month interaction (F4,63 = 2.68, p = 0.040)
+    - SB pairs that differ: Jul 2023 vs Feb 2024, Feb vs Jun 2024, Feb vs Aug 2024, Dec 2023 vs Aug 2024 (Dec + Feb are higher than summer 2024)
+    - TM pair that differs: Jul 2023 vs Dec 2023
+
+## Seasonal, TM only
+```{r}
+# no nutrient data for July 2025, so drop it
+tm.nut <- droplevels(subset(ss.tm.nut, Month != "July_2025"))
+#also not using july 2024 bc this was collected here for diel sampling, only at SB, not compared above since only 1 site used 
+
+# ---- TOM (logged because Levene failed) ----
+m.tm.tom <- aov(log(TOM) ~ Month, data = tm.nut)
+summary(m.tm.tom)
+shapiro.test(resid(m.tm.tom))
+leveneTest(log(TOM) ~ Month, data = tm.nut)
+TukeyHSD(m.tm.tom)
+
+# ---- TN (failed assumptions -> Kruskal-Wallis) ----
+# dropping months with too few values
+tn.tm3 <- droplevels(subset(tm.nut, !is.na(TN) & !Month %in% c("April_2024", "June_2024")))
+table(tn.tm3$Month)                                      # all should be at least 3
+kruskal.test(TN ~ Month, data = tn.tm3)
+```
+
+REPEAT FOR:
+- TOC: one-way ANOVA, dropping Apr 2024 (no values) + Jul and Oct 2023 (too few)
+- PAM: one-way ANOVA, aov(Y.II. ~ Month._Year), TM samples only, without Oct_23 and July_24
+
+RESULTS
+- TOM: Month effect (F7,31 = 6.36, p < 0.001)
+    - Jul 2023 differs from Jun 2023, and is higher than Dec 2023 + Apr 2024
+    - Apr 2024 is lower than Feb + Aug 2024
+- TOC, TN: nothing significant
+- PAM: nothing significant (F7,54 = 2.06, p = 0.065)
+
+## Save the raw data for the supplement
+```{r}
+write.csv(ie.nut,      "ie.nuts.csv",     row.names = FALSE)
+write.csv(di.nut,      "di.nut.csv",      row.names = FALSE)
+write.csv(ss.both.nut, "ss.both.nut.csv", row.names = FALSE)
+write.csv(ss.tm.nut,   "ss.tm.nut.csv",   row.names = FALSE)
+```
+
+
+# (7) WATER QUALITY PCA
+```{r}
+pca.df <- read.csv("pca.df.update copy.csv")
+pca.df$mat_group   <- factor(pca.df$mat, levels = c(0, 1), labels = c("No mats", "Mats"))
+pca.df$month_group <- factor(pca.df$month, levels = c("Mar_2023", "June_2023", "July_2023"),
+                             labels = c("March", "June", "July"))
+
+# salinity stands in for conductivity + TDS because all 3 say the same thing
+cor(pca.df[, c("cond", "sal", "TDS")])
+env <- c("sal", "pH", "RDO.Sat", "temp", "DOC")
+
+# ---- PCA ----
+pca <- prcomp(pca.df[, env], scale. = TRUE)              # scale because the units are all different
+summary(pca)                                             # % variance for each PC
+round(pca$rotation[, 1:2], 2)                            # which variables drive PC1 + PC2
+
+# ---- PERMANOVA: month + mat presence together ----
+d.env <- dist(scale(pca.df[, env]))
+set.seed(123)
+adonis2(d.env ~ month_group + mat_group, data = pca.df, by = "margin", permutations = 9999)
+
+# ---- dispersion (want p > 0.05) ----
+anova(betadisper(d.env, pca.df$month_group))
+anova(betadisper(d.env, pca.df$mat_group))
+
+# ---- which months differ? ----
+set.seed(123)
+pairwise.adonis2(d.env, as.character(pca.df$month_group), p.adjust.m = "BH", perm = 9999)
+```
+
+RESULTS
+- Dispersion passes
+- All months differ from each other
+- 
+
+# SAVE FOR THE FIGURE CHEAT SHEET!
+```{r}
+saveRDS(sm_alpha_rare100, "sm_alpha_rare100.rds")
+```
